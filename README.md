@@ -1,16 +1,22 @@
 # Antennen-Studio-MK1
 
-Lokales Programm für Windows und Mac (Apple-Chip), das Antennen auf Platinen simuliert und entwirft.
+Lokales Programm für Windows und Mac (Apple-Chip), das Antennen auf Platinen und aus Draht simuliert und entwirft.
 Es arbeitet ohne Browser und ohne Internet.
 
-**Version 1.0.0**
+**Version 1.1.0**
 
 - **Platine prüfen:** STEP-Datei einer Platine laden, Material und Kupferdicke wählen, Simulation starten. Das Ergebnis zeigt die ideale
   Frequenz, das gesendete und empfangene Signal über dem Frequenzspektrum und die Abstrahlcharakteristik.
-- **Entwerfen:** Frequenz, Abstrahlung und Plattenform vorgeben, die Form lässt sich frei zeichnen. Der Vorschlag erscheint sofort und wird
+- **Platine entwerfen:** Frequenz, Abstrahlung und Plattenform vorgeben, die Form lässt sich frei zeichnen. Der Vorschlag erscheint sofort und wird
   live durchgerechnet und abgestimmt. Die fertige Antenne gibt es als STEP-Datei oder als Gerber-Paket für den Leiterplattenhersteller.
+- **Drahtantenne:** Dipol, Groundplane, Yagi, Quad, Bi-Quad, Cloverleaf, Helix und eigene Formen auf eine Frequenz abstimmen oder mit eigenen
+  Maßen durchrechnen. Der Biegeplan nennt für jeden Draht Länge, Biegestellen, Winkel und Radien.
 
 ![Entwurf auf einer frei gezeichneten Platte](docs/entwurf.png)
+
+![Cloverleaf-Antenne mit Biegeform und Abstrahlung](docs/draht.png)
+
+![Biegeplan als PDF mit Zuschnitt, Biegetabelle und Schablone 1:1](docs/biegeplan.png)
 
 ![Prüfung einer fertigen 868-MHz-Platine aus einer STEP-Datei](docs/platine.png)
 
@@ -36,7 +42,7 @@ Ordner *Programme* ziehen. Die App hat keine kostenpflichtige Apple-Signatur, de
 
 Auf Macs mit Intel-Prozessor läuft die App nicht.
 
-## Antenne entwerfen
+## Antenne auf der Platine entwerfen
 
 1. **Frequenz** eintragen oder ein Funkband wählen (300 MHz bis 12 GHz).
 2. **Abstrahlung** wählen. Daraus ergibt sich die Bauform:
@@ -76,18 +82,50 @@ Dipol und Yagi-Antenne brauchen eine symmetrische Speisung, zum Beispiel über e
 **Wichtig:** Die STEP-Datei muss die Leiterbahnen enthalten. Viele Layoutprogramme geben nur Platine und Bauteile aus. In KiCad beim
 STEP-Export die Leiterbahnen, Pads und Kupferflächen mit anhaken. Fehlt das Kupfer, kann das Programm den Umriss in den Entwurf übernehmen.
 
+## Drahtantenne berechnen und biegen
+
+1. **Frequenz** eintragen (1 MHz bis 12 GHz) und **Bauform** wählen:
+
+   | Bauform | Strahlt | Anschluss |
+   |---|---|---|
+   | Dipol, gestreckt oder als hängendes V | rundum quer zum Draht | 50 Ω |
+   | Faltdipol | rundum quer zum Draht, breitbandig | etwa 300 Ω |
+   | Groundplane mit 2 bis 8 Radialen | waagerecht rundum | 50 Ω |
+   | Yagi mit 2 bis 15 Elementen, Dipol oder Faltdipol als Strahler | in eine Richtung | 50 oder 200 Ω |
+   | Quad mit 1 bis 5 Schleifen | in eine Richtung | 50 Ω, einzelne Schleife 125 Ω |
+   | Bi-Quad vor einem Blech | in eine Richtung | 50 Ω |
+   | Cloverleaf mit 3 Blättern, Skew-Planar mit 4 Blättern | rundum, zirkular (RHCP oder LHCP) | 50 Ω |
+   | Helix vor einem Blech | in eine Richtung, zirkular | etwa 140 Ω |
+   | Verkürzte Wendelantenne | rundum, sehr kurz, schmalbandig | Anpassnetzwerk nötig |
+   | Eigene Form aus Längen und Biegungen | je nach Form | je nach Form |
+
+2. **Draht** festlegen: Material, Durchmesser, Biegeradius und auf Wunsch eine Isolierung. Alles davon geht in die Rechnung ein.
+3. Das Programm stimmt die **Maße** ab und zeigt sie an. Wer eine vorhandene Antenne prüfen will, trägt deren Maße ein. Das Programm rechnet dann
+   genau diese durch und sagt, bei welcher Frequenz sie arbeitet. „Auf Wunschfrequenz abstimmen“ geht von diesen Maßen aus weiter.
+
+**Biegeplan:** Er steht im gleichnamigen Reiter und lässt sich als PDF und als Tabelle (CSV) speichern. Er enthält
+
+- die Zuschnittliste mit der gestreckten Länge jedes Drahtes und der Lage auf dem Träger,
+- für jeden gebogenen Draht die Schritte der Reihe nach: gerade Länge, Anzeichenstelle auf dem noch geraden Draht, Biegewinkel, Radius und ob in die
+  gleiche Richtung, in die Gegenrichtung oder gedreht weitergebogen wird,
+- eine Schablone im Maßstab 1:1 mit Kontrollmaß, wenn der Draht auf ein A4-Blatt passt,
+- Hinweise zum Zusammenbau und zum Anschluss des Kabels.
+
+Die Längen gelten für die Drahtmitte. Die Rundung an den Ecken ist schon abgezogen, so wie sie sich aus dem eingestellten Biegeradius ergibt. Die Drähte
+gibt es außerdem als STEP-Datei, zum Beispiel für eine gedruckte Biegelehre.
+
 ## Ergebnisse
 
 - **Ideale Frequenz** mit Bandbreite und weiteren nutzbaren Frequenzen
 - **Senden:** Anteil der Sendeleistung, der als Funkwelle abgeht. **Empfangen:** Leistung am Empfänger bei 1 V/m. **Anpassung:** S11
 - **Abstrahlung** als 3D-Keule und in drei Schnitten, für jede Frequenz im Bereich über den Schieberegler
-- **Strom** im Kupfer als Animation
+- **Strom** im Kupfer als Animation, bei Drähten als Farbverlauf
 - **Bewertung** in Worten: Band abgedeckt, Wirkungsgrad, Kupferdicke, bei Bedarf ein Vorschlag für ein Anpassnetzwerk mit Bauteilwerten
 - **Ausgabe:** Bericht als PDF, Werte als CSV, Touchstone-Datei (`.s1p`) für VNA-Programme, Ansicht als PNG
 
 ## Genauigkeit
 
-Das Programm löst die Maxwell-Gleichungen im Zeitbereich (FDTD) auf einem ungleichmäßigen Gitter, mit Verlusten in Träger und Kupfer.
+**Platinen** rechnet das Programm im Zeitbereich (FDTD) auf einem ungleichmäßigen Gitter, mit Verlusten in Träger und Kupfer.
 Zur Kontrolle wurden dieselben Antennen mit zwei unabhängigen Programmen gerechnet:
 
 | Antenne | Größe | Antennen-Studio | Vergleich |
@@ -98,11 +136,25 @@ Zur Kontrolle wurden dieselben Antennen mit zwei unabhängigen Programmen gerech
 | Dipol auf FR4 | Frequenz, Wirkungsgrad | 2,42 GHz, 95 % | 2,44 GHz, 94 % (openEMS) |
 | Yagi auf FR4 | Frequenz, Richtfaktor | 2,42 GHz, 6,9 dBi | 2,43 GHz, 6,8 dBi (openEMS) |
 
+**Drahtantennen** rechnet es mit der Momentenmethode, dem Verfahren von NEC. Der Vergleich mit NEC-2 bei gleichen Maßen:
+
+| Antenne | Größe | Antennen-Studio | NEC-2 |
+|---|---|---|---|
+| Yagi, 5 Elemente, 2,45 GHz | Gewinn, Widerstand | 11,0 dBi, 51 Ω | 11,2 dBi, 50 Ω |
+| Yagi mit Faltdipol, 145 MHz | Gewinn, Widerstand | 10,9 dBi, 191 Ω | 11,0 dBi, 193 Ω |
+| Quad, 2 Elemente | Gewinn, Widerstand | 7,7 dBi, 52 Ω | 7,7 dBi, 51 Ω |
+| Bi-Quad mit Blech | Gewinn, Widerstand | 10,2 dBi, 50 Ω | 10,2 dBi, 48 Ω |
+| Cloverleaf, 5,8 GHz | Gewinn, Achsenverhältnis | 1,6 dBi, 4,5 dB | 1,6 dBi, 4,5 dB |
+| Helix, 6 Windungen | Gewinn, Achsenverhältnis | 12,0 dBi, 1,3 dB | 12,1 dBi, 1,4 dB |
+
 Jeder Build prüft automatisch, dass das Programm diese Vergleichswerte noch trifft. Es sind Vergleiche mit anderen Rechenprogrammen, keine
 Messungen an gebauten Platinen.
 
 **Was in der Praxis dazukommt:** Lötstopplack, Gehäuse, Bauteile, Kabel und eine Hand in der Nähe verschieben die Frequenz um einige Prozent.
 Die Permittivität von FR4 schwankt je nach Hersteller zwischen etwa 4,2 und 4,7. Vor einer Serie deshalb immer ein Muster messen.
+
+Bei Drahtantennen wirken zusätzlich Kabel, Halterung, Mast und Erdboden. Gerechnet ist die Antenne frei im Raum, ohne Boden. Eine Cloverleaf mit
+drei Blättern ist auch bei bester Abstimmung nur annähernd zirkular, vier Blätter sind etwas besser.
 
 **Grenzen:** Spulenantennen für NFC und RFID (13,56 MHz, 125 kHz) lassen sich damit nicht berechnen. Bauteile aus der STEP-Datei werden gezeigt,
 aber nicht mitgerechnet. Metallteile wie Schirmhauben zählen erst mit, wenn sie unter „Körper der Datei“ die Rolle „Metallteil“ bekommen.

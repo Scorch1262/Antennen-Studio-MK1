@@ -12,11 +12,11 @@ from PySide6.QtCore import QPointF, QRectF, QSettings, QSize, Qt, QThread, QTime
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
                                QHeaderView, QLabel, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSplitter,
-                               QTableWidget, QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget)
+                               QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 from shapely.geometry import box
 
 from .. import APP_NAME, __version__
-from ..kern import abstimmen, bewertung, daten, entwurf, platine, simulation, step_lader
+from ..kern import abstimmen, bewertung, biegeplan, daten, drahtentwurf, entwurf, platine, simulation, step_lader
 from ..kern.entwurf import WUENSCHE, PasstNicht, Regler, Ziel
 from ..kern.feld import C0
 from ..kern.material import KUPFER, MATERIALIEN, eindringtiefe
@@ -26,7 +26,8 @@ from ..kern.text import bandbreite, frequenz, mass, prozent, z
 from . import theme
 from .ansicht3d import Ansicht3D
 from .bausteine import Ablage, Kachel, Karte, Umbruchleiste, Umschalter, Werteliste, Zeile, reihe, text
-from .diagramm import Diagramm, Richtdiagramm
+from .diagramm import SCHNITTE, SCHNITTE_DRAHT, Diagramm, Richtdiagramm
+from .drahtseite import DRAHT, KURZ, Drahtseite
 from .plattenfeld import BOHRUNG, FREIHAND, HILFE, KREIS, POLYGON, RECHTECK, WAHL, Plattenfeld
 
 ENTWURF, PRUEFEN = "entwurf", "pruefen"
@@ -128,12 +129,13 @@ class Feld(QFrame):
         self.k_gross.clicked.connect(lambda: self.gross.emit(self))
         t = text(titel.upper(), "KartenTitel", False)
         t.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.titel = t
         v.addLayout(reihe((t, 1), *werkzeuge, self.k_gross, abstand=4))
         self.inhalt = inhalt
         v.addWidget(inhalt, 1)
 
 
-class Hauptfenster(QMainWindow):
+class Hauptfenster(Drahtseite, QMainWindow):
     def __init__(self, symbol: str = "", beispiele: str = ""):
         super().__init__()
         self.beispiele = beispiele
@@ -146,13 +148,14 @@ class Hauptfenster(QMainWindow):
         self.arbeit, self._danach = None, None
         self._still = False
         self.bereit = True                    # False, solange der Rechenkern beim ersten Start übersetzt wird
-        self.stand = {ENTWURF: dict(erg=None, alt=True), PRUEFEN: dict(erg=None, alt=True)}
+        self.stand = {ENTWURF: dict(erg=None, alt=True), PRUEFEN: dict(erg=None, alt=True), DRAHT: dict(erg=None, alt=True)}
         self.entw, self.regler = None, Regler()
         self.pl, self.pl_pfad, self.speisung, self.kandidaten = None, "", None, []
         self.bew, self._braucht, self._f_min = [], None, None
         self._live = QTimer(self)
         self._live.setSingleShot(True)
         self._live.timeout.connect(self._live_start)
+        self._draht_anlegen()
         haupt = QWidget()
         haupt.setObjectName("Hauptflaeche")
         self.setCentralWidget(haupt)
@@ -199,7 +202,7 @@ class Hauptfenster(QMainWindow):
         h.setSpacing(10)
         h.addWidget(text("●", "Punkt", False))
         h.addWidget(text(APP_NAME, "Titel", False))
-        h.addWidget(text(f"v{__version__}  ·  Antennen auf Platinen simulieren und entwerfen", "Untertitel", False))
+        h.addWidget(text(f"v{__version__}  ·  Antennen auf Platinen und aus Draht simulieren und entwerfen", "Untertitel", False))
         h.addStretch(1)
         self.chip_modell = text("", "Chip", False)
         self.chip_status = text("bereit", "Chip", False)
@@ -274,9 +277,12 @@ class Hauptfenster(QMainWindow):
     # ------------------------------------------------------------------------ linke Spalte
     def _links(self):
         s, lay = self._rollbar(352)
-        self.k_modus = Umschalter(((ENTWURF, "Entwerfen", "Aus Frequenz, Plattenform und Abstrahlung eine Antenne vorschlagen lassen"),
-                                   (PRUEFEN, "Platine prüfen", "Eine fertige Platine aus einer STEP-Datei simulieren")))
+        self.k_modus = Umschalter(((ENTWURF, "Platine entwerfen", "Aus Frequenz, Plattenform und Abstrahlung eine Leiterplattenantenne vorschlagen lassen"),
+                                   (PRUEFEN, "Platine prüfen", "Eine fertige Platine aus einer STEP-Datei simulieren"),
+                                   (DRAHT, "Drahtantenne", "Dipol, Yagi, Quad, Cloverleaf, Helix und andere Antennen aus Draht berechnen und biegen")))
         self.k_modus.geaendert.connect(self._modus_setzen)
+        for q in self.k_modus.knoepfe.values():
+            q.setObjectName("Modus")
         lay.addWidget(self.k_modus)
 
         # ---- Entwurf: Frequenz, Abstrahlung, Platte
@@ -342,6 +348,8 @@ class Hauptfenster(QMainWindow):
         k.dazu(reihe((self._knopf("Umriss aus STEP …", "Nur die Plattenform einer STEP-Datei übernehmen", self.umriss_laden), 1)))
         lay.addWidget(k)
         self.nur_entwurf.append(k)
+
+        self._draht_links(lay)
 
         # ---- Prüfen: Datei, Körper
         k = Karte("1 · Platine")
@@ -457,6 +465,7 @@ class Hauptfenster(QMainWindow):
     def _mitte(self):
         self.tabs = QTabWidget()
         self.tabs.addTab(self._arbeitsflaeche(), "Arbeitsfläche")
+        self.tab_plan = self.tabs.addTab(self._draht_planseite(), "Biegeplan")
         self.tabs.addTab(self._diagrammseite(), "Diagramme")
         self.tabs.addTab(self._kennwertseite(), "Kennwerte")
         w = QWidget()
@@ -501,13 +510,18 @@ class Hauptfenster(QMainWindow):
         v.setSpacing(5)
         v.addWidget(self.wz_leiste)
         v.addWidget(self.feld, 1)
-        a = Feld("Platte", w, self.k_strom, self.k_unten, self._knopf("Einpassen", "Ganze Platine zeigen", self.feld.einpassen, True))
+        self.stapel = QStackedWidget()
+        self.stapel.addWidget(w)
+        self.stapel.addWidget(self._draht_feld())
+        self.k_einpassen = self._knopf("Einpassen", "Ganze Platine zeigen", self.feld.einpassen, True)
+        a = Feld("Platte", self.stapel, self.k_strom, self.k_unten, self.k_einpassen)
         self.ansicht = Ansicht3D()
         self.k_keule = self._knopf("Keule", "Abstrahlung ein- oder ausblenden", self.ansicht.zeige_keule, True, True)
         self.k_keule.setChecked(True)
         bl = [self._knopf(t, tip, lambda _=False, q=q: self.ansicht.blick(*q), True) for t, tip, q in
               (("Oben", "Senkrecht von oben", (-90, 89)), ("Seite", "Waagerecht von der Seite", (-90, 0)), ("Schräg", "Schräg von oben", (-58, 26)))]
-        b = Feld("Abstrahlung", self.ansicht, self.k_keule, *bl)
+        self.k_dstrom = self._knopf("Strom", "Drähte nach der Stromstärke färben", lambda _: self._drahtansicht(), True, True)
+        b = Feld("Abstrahlung", self.ansicht, self.k_dstrom, self.k_keule, *bl)
         self.spektrum = Diagramm("")
         self.spektrum.gewaehlt.connect(self._frequenz_geklickt)
         self.sp_art = Umschalter((("senden", "Senden", "Anteil der Sendeleistung, der als Funkwelle abgeht"),
@@ -638,6 +652,8 @@ class Hauptfenster(QMainWindow):
         k.dazu(reihe((self._knopf("Entwurf speichern …", an=self.projekt_speichern), 1), (self._knopf("Entwurf öffnen …", an=self.projekt_oeffnen), 1)))
         lay.addWidget(k)
 
+        self._draht_rechts(lay)
+
         self.karte_bew = k = Karte("Bewertung")
         self.b_bew = k.dazu(QWidget())
         q = QVBoxLayout(self.b_bew)
@@ -652,17 +668,31 @@ class Hauptfenster(QMainWindow):
         return s
 
     # ======================================================================== Modus und Eingaben
-    def _modus_setzen(self, m):
+    def _modus_setzen(self, m, starten=True):
         self._abbrechen()
         self.modus = m
         self.k_modus.setze(m)
-        e = m == ENTWURF
+        e, dr = m == ENTWURF, m == DRAHT
         for q in self.nur_entwurf:
             q.setVisible(e)
         for q in self.nur_pruefen:
-            q.setVisible(not e)
+            q.setVisible(m == PRUEFEN)
+        for q in self.nur_draht:
+            q.setVisible(dr)
+        self.karte_masse.setVisible(dr and self.d_form != "eigen")
+        self.karte_material.setVisible(not dr)
+        self.karte_draht.setVisible(dr)
+        self.stapel.setCurrentIndex(1 if dr else 0)
+        self.felder[0].titel.setText("BIEGEPLAN" if dr else "PLATTE")
+        self.felder[1].titel.setText("3D" if dr else "ABSTRAHLUNG")
+        for q in (self.k_strom, self.k_unten, self.k_einpassen):
+            q.setVisible(not dr)
+        self.k_dstrom.setVisible(dr)
+        self.tabs.setTabVisible(self.tab_plan, dr)
+        for q in self.pol3.values():
+            q.namen = SCHNITTE_DRAHT if dr else SCHNITTE
         self.karte_material.findChild(QLabel).setText("4 · MATERIAL" if e else "2 · MATERIAL")
-        self.live.setVisible(e)
+        self.live.setVisible(e or dr)
         self.wz_leiste.setVisible(e)
         self.karte_vorschlag.setVisible(e)
         self.dicke.setEnabled(e)
@@ -670,7 +700,19 @@ class Hauptfenster(QMainWindow):
         self.feld.speisewahl = False
         self.k_speise.setChecked(False)
         self.spektrum.leeren()
-        if e:
+        if dr:
+            self.karte_nein.hide()
+            if not self.b_vorg.layout().count():
+                self._form_gewaehlt(self.d_form, False)
+            if starten and self.dent is None:
+                self._draht_geaendert(neu=True)
+            elif self.dent is not None:
+                self._draht_zeigen()
+                self._chip(self.chip_modell, frequenz(self.dent.ziel.f, 3 if self.dent.ziel.f >= 1e9 else 1), "ChipAktiv")
+                if starten and self.stand[DRAHT]["alt"]:
+                    self._d_uhr.start(250)
+            self.status.setText("Bauform wählen, Maße abstimmen lassen oder von Hand eintragen")
+        elif e:
             self._ziel_geaendert(neu=self.stand[ENTWURF]["erg"] is None)
             self.status.setText(HILFE[WAHL])
         else:
@@ -755,9 +797,18 @@ class Hauptfenster(QMainWindow):
         self._veraltet()
         if self.modus == ENTWURF:
             self._ziel_geaendert()
+        elif self.modus == DRAHT:
+            self._draht_geaendert()
 
     def _live_umgeschaltet(self, an):
         self.einst.setValue("live", "true" if an else "false")
+        if self.modus == DRAHT:
+            if an and self.stand[DRAHT]["alt"]:
+                self._d_uhr.start(100)
+            elif not an:
+                self._d_uhr.stop()
+                self._abbrechen()
+            return
         if an and self.stand[ENTWURF]["alt"]:
             self._live.start(100)
         elif not an:
@@ -1181,6 +1232,8 @@ class Hauptfenster(QMainWindow):
             self._schritt(d)
         elif k == "spektrum":
             self._vorlaeufig(*d)
+        elif k == "draht" and self.modus == DRAHT:
+            self._draht_zwischen(d)
 
     def _ende(self, a, fertig, d):
         a.wait()
@@ -1202,6 +1255,7 @@ class Hauptfenster(QMainWindow):
 
     def _abbrechen(self):
         self._live.stop()
+        self._d_uhr.stop()
         self._danach = None
         if self.arbeit is not None:
             self.arbeit.stopp = True
@@ -1214,13 +1268,15 @@ class Hauptfenster(QMainWindow):
         elif self.modus == ENTWURF:
             self.regler = Regler()
             self._live_start()
+        elif self.modus == DRAHT:
+            self._draht_abstimmen()
         else:
             self._pruefen_start()
 
     def _knoepfe(self):
         laeuft = self.arbeit is not None and not self.arbeit.stopp
-        self.k_start.setText("Abbrechen" if laeuft else "Antenne abstimmen" if self.modus == ENTWURF else "Simulation starten")
-        self.k_start.setEnabled(laeuft or self.modus == PRUEFEN or self.entw is not None)
+        self.k_start.setText("Abbrechen" if laeuft else "Antenne abstimmen" if self.modus == ENTWURF else "Auf Wunschfrequenz abstimmen" if self.modus == DRAHT else "Simulation starten")
+        self.k_start.setEnabled(laeuft or self.modus == PRUEFEN or (self.dent if self.modus == DRAHT else self.entw) is not None)
 
     def _veraltet(self):
         if self._still:
@@ -1236,15 +1292,19 @@ class Hauptfenster(QMainWindow):
 
     def _resonanz(self, e):
         """Die Resonanz, um die es geht: im Entwurf die zur Wunschfrequenz, sonst die beste."""
+        if self.modus == DRAHT and self.dent:
+            return drahtentwurf.resonanz(e, self.dent.ziel.f, -9 if self.d_form == "helix" else -14)      # eine Helix ist von Natur aus breitbandig
         return abstimmen.resonanz_nahe(e, self.entw.ziel.f) if self.modus == ENTWURF and self.entw else e.ideal
 
     def _ergebnis_zeigen(self):
         e, alt = self.ergebnis(), self.stand[self.modus]["alt"]
-        self._material_zeigen()
+        draht = self.modus == DRAHT
+        if not draht:
+            self._material_zeigen()
         self.karte_bew.setVisible(e is not None)
         self.karte_aus.setVisible(e is not None)
         self.f_regler.setEnabled(e is not None)
-        self.feld.setze_ergebnis(e)
+        self.feld.setze_ergebnis(None if draht else e)
         lay = self.b_bew.layout()
         while lay.count():
             q = lay.takeAt(0).widget()
@@ -1268,7 +1328,8 @@ class Hauptfenster(QMainWindow):
         self.t_ideal.setText(frequenz(r.f))
         self.t_ideal.setStyleSheet(f"color: {theme.TEXT_GEDAEMPFT};" if alt else "")
         laeuft = self.arbeit is not None and not self.arbeit.stopp
-        self.t_ideal_sub.setText(("Zwischenstand, die Abstimmung läuft" if laeuft else "Stand vor der letzten Änderung") if alt else
+        self.t_ideal_sub.setText(("Zwischenstand, die Abstimmung läuft" if laeuft and not draht else "Stand vor der letzten Änderung") if alt else
+                                 "Auf die Wunschfrequenz abgestimmt." if draht and abs(r.f / self.dent.ziel.f - 1) < 5e-4 else
                                  "Bei dieser Frequenz sendet und empfängt die Antenne am besten.")
         k = self.kach
         k["ab"].setze(prozent(r.anteil), "der Sendeleistung", theme.TEAL if r.anteil > 0.6 and not alt else None)
@@ -1289,7 +1350,11 @@ class Hauptfenster(QMainWindow):
             passt = entwurf.uebereinstimmung(e.muster[e.bei(ziel_f)], self.entw.ziel.wunsch, self.entw.winkel)
             hinweise += self.entw.hinweise
         mo = self.modell_jetzt()
-        self.bew = bewertung.bewerte(e, mo, ziel_f, passt, hinweise) if mo else []
+        if draht:
+            ziel_f = self.dent.ziel.f
+            self.bew = bewertung.bewerte_draht(e, self.dent, r, self.d_hand)
+        else:
+            self.bew = bewertung.bewerte(e, mo, ziel_f, passt, hinweise) if mo else []
         for q in self.bew:
             lay.addWidget(Zeile(theme.STATUS_ZEICHEN[q.stand], theme.STATUS[q.stand], q.titel, q.wert, q.text))
         self._still = True
@@ -1301,6 +1366,8 @@ class Hauptfenster(QMainWindow):
         self._kennwerte_fuellen(e, r, m, mo)
 
     def modell_jetzt(self):
+        if self.modus == DRAHT:
+            return None
         if self.modus == ENTWURF:
             return self.entw.modell(False) if self.entw else None
         return self.pl.modell(self.material_jetzt(), self.kupfer_um.value(), self.speisung) if self.pl else None
@@ -1310,11 +1377,13 @@ class Hauptfenster(QMainWindow):
         if self._still or e is None:
             return
         m = e.muster[n]
-        self.t_regler.setText(frequenz(m.f, 2 if m.f >= 1e9 else 0))
+        self.t_regler.setText(frequenz(m.f, 2 if m.f >= 1e9 or m.f < 1e8 else 0))
         w = None
         if self.modus == ENTWURF and self.entw:
             w = entwurf.wunschmuster(self.entw.ziel.wunsch, self.entw.winkel, THETA, PHI)
         self.ansicht.setze_muster(m)
+        if self.modus == DRAHT and self.k_dstrom.isChecked():
+            self._drahtansicht()
         self.polar.setze(m, w)
         for q in self.pol3.values():
             q.setze(m, w)
@@ -1327,20 +1396,28 @@ class Hauptfenster(QMainWindow):
         if (e := self.ergebnis()) is not None:
             self.f_regler.setValue(e.bei(self._resonanz(e).f))
 
-    def _frequenz_geklickt(self, ghz):
+    def _frequenz_geklickt(self, x):
         if (e := self.ergebnis()) is not None:
-            self.f_regler.setValue(e.bei(ghz * 1e9))
+            self.f_regler.setValue(e.bei(x * (1e9 if self.spektrum.xe == "GHz" else 1e6)))
 
     def _polar_art(self, a):
         self.polar.art = a
         self.polar.update()
 
     # ------------------------------------------------------------------------ Kurven
+    @staticmethod
+    def _achse(d, f_max) -> float:
+        """Stellt die Frequenzachse auf MHz oder GHz und liefert den Teiler."""
+        mega = f_max < 1.2e9
+        d.xe, d.stellen = "MHz" if mega else "GHz", (2 if f_max < 1e8 else 1 if mega else 3, d.stellen[1])
+        return 1e6 if mega else 1e9
+
     def _kurve(self, d: Diagramm, art, e, blass=False):
         d.leeren()
         if e is None:
             return
-        f = e.f / 1e9
+        fe = self._achse(d, e.f[-1])
+        f = e.f / fe
         r = self._resonanz(e)
         d.blass = blass
         if art == "senden":
@@ -1348,23 +1425,23 @@ class Hauptfenster(QMainWindow):
             d.linie(f, y, "abgestrahlt")
             d.ylim, d.flaeche = (0, 105), True
             d.yname, d.ye = "abgestrahlter Anteil", "%"
-            d.punkt(r.f / 1e9, 100 * r.anteil, f"ideal {frequenz(r.f, 3 if r.f >= 1e9 else 1)}")
+            d.punkt(r.f / fe, 100 * r.anteil, f"ideal {frequenz(r.f, 3 if r.f >= 1e9 else 1)}")
         elif art == "empfang":
             y = e.empfangen_dbm()
             d.linie(f, y, "am Empfänger")
             o = math.ceil(y.max() / 5) * 5 + 3
             d.ylim, d.flaeche = (max(o - 45, math.floor(y.min() / 5) * 5), o), True
             d.yname, d.ye = "am Empfänger bei 1 V/m", "dBm"
-            d.punkt(r.f / 1e9, float(np.interp(r.f, e.f, y)), f"ideal {frequenz(r.f, 3 if r.f >= 1e9 else 1)}")
+            d.punkt(r.f / fe, float(np.interp(r.f, e.f, y)), f"ideal {frequenz(r.f, 3 if r.f >= 1e9 else 1)}")
         elif art == "s11":
             y = e.s11_db
             d.linie(f, y, "S11")
             d.ylim = (min(-20, 5 * math.floor(max(y.min(), -45) / 5) - 2), 1)
             d.yname, d.ye = "zurückgeworfen (S11)", "dB"
             d.grenze(-10, "−10 dB")
-            d.punkt(r.f / 1e9, r.s11, f"{z(r.s11, 1)} dB")
+            d.punkt(r.f / fe, r.s11, f"{z(r.s11, 1)} dB")
         elif art == "eta":
-            d.linie(e.f_rad / 1e9, 100 * e.eta, "Wirkungsgrad")
+            d.linie(e.f_rad / fe, 100 * e.eta, "Wirkungsgrad")
             d.ylim, d.flaeche = (0, 105), True
         elif art == "z":
             zi = e.zin
@@ -1374,14 +1451,16 @@ class Hauptfenster(QMainWindow):
             d.ylim = (-g, g)
             d.grenze(e.z0, f"{e.z0:.0f} Ω")
         elif art == "gewinn":
-            d.linie(e.f_rad / 1e9, [m.gewinn for m in e.muster], "Gewinn")
+            d.linie(e.f_rad / fe, [m.gewinn for m in e.muster], "Gewinn")
             y = np.array([m.gewinn for m in e.muster])
             d.ylim = (max(-20, math.floor(y.min()) - 1), math.ceil(y.max()) + 1)
         d.xlim = (f[0], f[-1])
         if r.band[1] > r.band[0] and art in ("senden", "s11", "empfang"):
-            d.bereich(r.band[0] / 1e9, r.band[1] / 1e9, "")
+            d.bereich(r.band[0] / fe, r.band[1] / fe, "")
         if self.modus == ENTWURF and self.entw:
-            d.senkrechte(self.entw.ziel.f / 1e9, "Wunsch")
+            d.senkrechte(self.entw.ziel.f / fe, "Wunsch")
+        elif self.modus == DRAHT and self.dent:
+            d.senkrechte(self.dent.ziel.f / fe, "" if abs(r.f / self.dent.ziel.f - 1) < 5e-4 and d.punkte else "Wunsch")
         d.update()
 
     def _spektrum_fuellen(self):
@@ -1399,15 +1478,16 @@ class Hauptfenster(QMainWindow):
         d = self.spektrum
         d.leeren()
         d.blass = True
+        fe = self._achse(d, f[-1])
         a = np.clip(1 - np.abs(s) ** 2, 0, 1)
         if self.sp_art.wert() == "s11":
-            d.linie(f / 1e9, 20 * np.log10(np.clip(np.abs(s), 1e-3, 1)), "S11 (vorläufig)")
+            d.linie(f / fe, 20 * np.log10(np.clip(np.abs(s), 1e-3, 1)), "S11 (vorläufig)")
             d.ylim, d.yname, d.ye = (-30, 1), "zurückgeworfen (S11), vorläufig", "dB"
         else:
-            d.linie(f / 1e9, 100 * a, "aufgenommen (vorläufig)")
+            d.linie(f / fe, 100 * a, "aufgenommen (vorläufig)")
             d.ylim, d.yname, d.ye, d.flaeche = (0, 105), "aufgenommener Anteil, vorläufig", "%", True
         if self.modus == ENTWURF and self.entw:
-            d.senkrechte(self.entw.ziel.f / 1e9, "Wunsch")
+            d.senkrechte(self.entw.ziel.f / fe, "Wunsch")
         d.update()
 
     def _kennwerte_fuellen(self, e, r, m, mo):
@@ -1422,14 +1502,20 @@ class Hauptfenster(QMainWindow):
                   ("Bandbreite bei −6 dB", bandbreite(r.band6[1] - r.band6[0]) if r.band6[1] > r.band6[0] else "–"),
                   ("Abgestrahlter Anteil der Sendeleistung", prozent(r.anteil, 1)), ("Wirkungsgrad (ohne Fehlanpassung)", prozent(m.wirkungsgrad, 1)),
                   ("Gewinn", f"{z(m.gewinn, 2)} dBi"), ("Gewinn mit Fehlanpassung", f"{z(m.gewinn_real, 2)} dBi"),
-                  ("Richtfaktor", f"{z(10 * math.log10(m.d_max), 2)} dBi"), ("Stärkste Richtung", bewertung.richtung_text(m)),
+                  ("Richtfaktor", f"{z(10 * math.log10(m.d_max), 2)} dBi"), ("Stärkste Richtung", bewertung.richtung_text(m, self.modus == DRAHT)),
                   ("Vorn zu hinten", f"{z(10 * math.log10(m.d_max / max(gegen, 1e-6)), 1)} dB"),
                   ("Empfang bei 1 V/m", f"{z(float(np.interp(r.f, e.f, e.empfangen_dbm())), 1)} dBm")]
         for q in e.resonanzen:
-            if q is not r and q.s11 < -3:
+            if q is not r and q.s11 < -3 and not r.band[0] <= q.f <= r.band[1]:
                 zeilen.append(("Weitere Resonanz", f"{frequenz(q.f)}, S11 {z(q.s11, 1)} dB, abgestrahlt {prozent(q.anteil)}"))
         if self.modus == ENTWURF and self.entw:
             zeilen += [("Bauform", self.entw.name)] + [(a, mass(b)) for a, b in self.entw.masse]
+        if self.modus == DRAHT:
+            name, ar = drahtentwurf.polarisation(m, self.d_form == "kleeblatt")
+            zeilen += [("Polarisation", name + (f", Achsenverhältnis {z(ar, 1)} dB" if ar < 20 else "")), ("Bauform", self.dent.name)]
+            zeilen += [(a, b) for a, b in self.dplan.masse]
+            zeilen += [(f"Zuschnitt {t.name}", f"{t.anzahl} × {biegeplan.mm(t.zuschnitt)}") for t in self.dplan.teile]
+            zeilen += [("Draht", f"{self.dplan.material}, {z(self.dplan.d, 2)} mm, Biegeradius innen {z(self.dplan.radius, 1)} mm"), ("Drahtbedarf", biegeplan.mm(self.dplan.drahtbedarf))]
         if mo:
             zeilen += [("Material", f"{mo.material.name}, εr {z(mo.material.er, 2)}, tan δ {z(mo.material.tand, 4)}"), ("Platinendicke", f"{z(mo.dicke, 3)} mm"),
                        ("Kupferdicke", f"{z(mo.kupfer_um, 0)} µm")]
@@ -1437,7 +1523,7 @@ class Hauptfenster(QMainWindow):
         if s > -14:
             for a, b in bewertung.anpassnetz(zl, r.f, e.z0)[:2]:
                 zeilen.append(("Anpassnetzwerk", f"an der Antenne {a}, zur Leitung {b}"))
-        zeilen += [("Rechengitter", f"{z(e.zellen / 1000, 0)} Tsd. Zellen, {z(e.schritte, 0)} Zeitschritte, {z(e.dauer, 1)} s"),
+        zeilen += [("Rechennetz", f"{e.zellen} Drahtabschnitte, {e.schritte} Frequenzen, {z(e.dauer, 1)} s")] if self.modus == DRAHT else [("Rechengitter", f"{z(e.zellen / 1000, 0)} Tsd. Zellen, {z(e.schritte, 0)} Zeitschritte, {z(e.dauer, 1)} s"),
                    ("Feld abgeklungen um", f"{z(e.abfall_db, 0)} dB")]
         self.kennwerte = zeilen
         self.t_kenn.setRowCount(len(zeilen))
@@ -1497,6 +1583,8 @@ class Hauptfenster(QMainWindow):
         return p
 
     def _name(self):
+        if self.modus == DRAHT:
+            return f"Antenne_{KURZ[self.d_form]}_{self.fd.value():.0f}MHz"
         if self.modus == PRUEFEN and self.pl:
             return self.pl.name
         e = self.entw
@@ -1534,6 +1622,9 @@ class Hauptfenster(QMainWindow):
             self._versuche(lambda: schreibe_gerber(self.entw.modell(False), self.entw.anschluss, p, self._name()), p)
 
     def projekt_speichern(self):
+        if self.modus == DRAHT:
+            self._draht_projekt_speichern()
+            return
         q = self.ziel()
         if q and (p := self._speichern("Entwurf speichern", self._name() + daten.ENDUNG, f"Antennenentwurf (*{daten.ENDUNG})")):
             self._versuche(lambda: daten.speichere_projekt(p, q, self.regler), p)
@@ -1545,6 +1636,9 @@ class Hauptfenster(QMainWindow):
 
     def projekt_laden(self, p):
         try:
+            if (d := daten.lade_draht(p)) is not None:
+                self._draht_projekt_laden(*d)
+                return
             q, r = daten.lade_projekt(p)
         except ModellFehler as e:
             self._meldung(str(e))

@@ -8,5 +8,6 @@
 | NumPy, numba, llvmlite | Rechnen | BSD |
 | PyInstaller | exe und App packen | GPL 2 mit Ausnahme für die gebauten Programme |
 
-Feldrechnung, 3D-Zeichner, Antennenentwurf und Gerber-Ausgabe sind eigener Code. Die Beispielplatinen in `beispiele/` sind mit
+Beide Feldrechnungen (FDTD und Momentenmethode), 3D-Zeichner, Antennenentwurf, Biegeplan und Gerber-Ausgabe sind eigener Code. NEC-2 und openEMS
+dienten nur zum Vergleich und liegen nicht bei. Die Beispielplatinen in `beispiele/` sind mit
 `tools/beispiele_erzeugen.py` selbst erzeugt.

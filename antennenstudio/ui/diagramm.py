@@ -225,6 +225,7 @@ class Diagramm(QWidget):
 
 SCHNITTE = {"ebene": ("In der Plattenebene", "0° = x-Richtung"), "xz": ("Schnitt längs x", "0° = nach oben"), "yz": ("Schnitt längs y", "0° = nach oben")}
 
+SCHNITTE_DRAHT = {"ebene": ("Waagerecht rundum", "0° = x-Richtung"), "xz": ("Senkrecht, längs x", "0° = nach oben"), "yz": ("Senkrecht, längs y", "0° = nach oben")}
 
 def schnitt(richtfaktor, art):
     """Winkel (rad, im Uhrzeigersinn von oben bei xz/yz, gegen den Uhrzeigersinn von rechts in der Ebene) und Werte."""
@@ -242,6 +243,7 @@ class Richtdiagramm(QWidget):
     def __init__(self, art="ebene", titel=True):
         super().__init__()
         self.art, self.mit_titel = art, titel
+        self.namen = SCHNITTE
         self.muster: Muster | None = None
         self.wunsch = None                       # gleiche Form wie richtfaktor
         self.maus = None
@@ -262,7 +264,7 @@ class Richtdiagramm(QWidget):
         if self.mit_titel:
             p.setFont(schrift(9.5, True))
             p.setPen(QColor(theme.TEXT))
-            p.drawText(QRectF(r.left() + 2, oben, r.width(), 20), Qt.AlignmentFlag.AlignVCenter, SCHNITTE[self.art][0])
+            p.drawText(QRectF(r.left() + 2, oben, r.width(), 20), Qt.AlignmentFlag.AlignVCenter, self.namen[self.art][0])
             oben += 20
         p.setFont(schrift(8))
         fm = p.fontMetrics()

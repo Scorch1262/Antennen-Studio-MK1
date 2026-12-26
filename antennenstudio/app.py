@@ -68,9 +68,10 @@ def probelauf():
     import numpy as np
     from shapely.geometry import box
 
-    from .kern import entwurf, simulation, zeichnen
+    from .kern import drahtentwurf, entwurf, simulation, zeichnen
     z = entwurf.Ziel(6e9, box(0, 0, 30, 20))
     simulation.rechne(entwurf.schlage_vor(z).modell(), 5e9, 7e9, "schnell", 3, max_wellen=1)
+    drahtentwurf.rechne(drahtentwurf.entwirf(drahtentwurf.Drahtziel(2.45e9)), "schnell", punkte=5)
     b, t = np.zeros((8, 8, 4), np.float32), np.full((8, 8), 1e9, np.float32)
     p = np.array([[[1, 1, 1], [7, 1, 1], [1, 7, 1]]], np.float32)
     zeichnen.dreiecke_malen(p, p, b, t, np.float32(1), True)

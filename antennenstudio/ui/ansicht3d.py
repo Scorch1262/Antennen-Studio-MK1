@@ -54,6 +54,30 @@ def prisma(form, z0, z1) -> np.ndarray:
     return np.concatenate(aus)
 
 
+def rohr(q, r, farben=None, zu=False, ecken=10):
+    """Runder Draht entlang der Punkte q (n, 3) als Dreiecke; farben (n, 3) je Punkt. Liefert (Dreiecke, Farben, Normalen)."""
+    q = np.asarray(q, float)
+    t = np.gradient(q, axis=0)
+    if zu:
+        t[0] = t[-1] = q[1] - q[-2]
+    t /= np.maximum(np.linalg.norm(t, axis=1), 1e-12)[:, None]
+    n = np.empty_like(q)
+    a = np.cross(t[0], (0, 0, 1.0) if abs(t[0, 2]) < 0.9 else (1.0, 0, 0))
+    for i in range(len(q)):                                                   # Querrichtung mitführen, damit sich das Rohr nicht verdreht
+        a = a - (a @ t[i]) * t[i]
+        a = a / max(np.linalg.norm(a), 1e-12)
+        n[i] = a
+    b = np.cross(t, n)
+    w = np.linspace(0, 2 * np.pi, ecken + 1)
+    quer = np.cos(w)[None, :, None] * n[:, None] + np.sin(w)[None, :, None] * b[:, None]
+    p = q[:, None] + r * quer
+
+    def dreiecke(x):
+        return np.concatenate([np.stack([x[:-1, :-1], x[1:, :-1], x[1:, 1:]], 2).reshape(-1, 3, 3), np.stack([x[:-1, :-1], x[1:, 1:], x[:-1, 1:]], 2).reshape(-1, 3, 3)])
+    f = None if farben is None else dreiecke(np.repeat(np.asarray(farben)[:, None], ecken + 1, 1))
+    return dreiecke(p), f, dreiecke(quer)
+
+
 class Ansicht3D(QWidget):
     """Drehen mit der linken Taste, verschieben mit der rechten, Mausrad zoomt, Doppelklick stellt zurück."""
 
@@ -64,7 +88,9 @@ class Ansicht3D(QWidget):
         self.setToolTip("Ziehen dreht, rechte Taste verschiebt, Mausrad zoomt, Doppelklick stellt zurück")
         self.az, self.el = START
         self.zoom, self.schub = 1.0, [0.0, 0.0]
-        self.teile = []                          # (Dreiecke, Farbe, Deckkraft)
+        self.teile = []                          # (Dreiecke, Farbe, Deckkraft[, Normalen])
+        self.speise = None                       # Ort der Speisung bei Drahtantennen
+        self.strom = None                        # größter Strom in A, wenn die Drähte danach eingefärbt sind
         self.keule = None                        # (Dreiecke, Farben, Normalen)
         self.muster: Muster | None = None
         self.mitte, self.radius = np.zeros(3), 30.0
@@ -82,7 +108,7 @@ class Ansicht3D(QWidget):
     # ------------------------------------------------------------------ Inhalt
     def setze_modell(self, m: Modell | None, extra=None):
         """extra: weitere Dreiecksnetze (Bauteile) als Liste (Dreiecke, Farbe, Deckkraft)."""
-        self.teile = []
+        self.teile, self.speise, self.strom = [], None, None
         if m is not None and m.platte is not None and not m.platte.is_empty:
             h, t = m.dicke, max(m.kupfer_um * 1e-3, 0.02)
             if m.material.metallkern:
@@ -102,6 +128,33 @@ class Ansicht3D(QWidget):
             self.mitte = np.array([(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2])
             self.radius = max(8.0, math.dist((x0, y0, z0), (x1, y1, z1)) / 2)
         self.teile += list(extra or [])
+        self._keule_bauen()
+        self._neu()
+
+    def setze_draht(self, e, netz=None, strom=None):
+        """Drahtantenne; mit Netz und Strömen (Betrag am Anfang und Ende jedes Abschnitts) nach der Stromstärke gefärbt."""
+        self.teile, self.speise, self.strom = [], None, None
+        if e is not None:
+            lo, hi = e.geometrie.grenzen
+            self.mitte = (lo + hi) / 2
+            self.radius = max(4.0, float(np.linalg.norm(hi - lo)) / 2)
+            r = max(e.ziel.d / 2, self.radius * 0.011)
+            farbe = theme.rgb(theme.KUPFER if e.ziel.material.startswith(("Kupfer", "Messing", "Bronze")) else theme.METALL)
+            if strom is not None:
+                nr = [i for q in netz.drahtabschnitte for i in q]
+                self.strom = float(strom[nr].max())
+            for i, q in enumerate(e.geometrie.draehte):
+                if strom is None:
+                    d, f, n = rohr(q.weg.punkte(1e9, winkel=9), r, zu=q.weg.geschlossen)
+                else:
+                    nr = netz.drahtabschnitte[i]
+                    kn = [netz.abschnitte[k][0] for k in nr] + [netz.abschnitte[nr[-1]][1]]
+                    w = np.append(strom[nr, 0], strom[nr[-1], 1]) / max(self.strom, 1e-12)
+                    d, f, n = rohr(np.array([netz.punkte[k] for k in kn]), r, skala_farben(theme.SKALA_STROM, w), q.weg.geschlossen)
+                self.teile.append((d, farbe if f is None else f, 1.0, n))
+            for b in e.geometrie.bleche:
+                self.teile.append((prisma(shapely.box(-b.b / 2, -b.h / 2, b.b / 2, b.h / 2), b.z - max(1.0, 0.01 * b.b), b.z), theme.rgb("#6E7782"), 1.0))
+            self.speise = np.asarray(e.geometrie.speise, float)
         self._keule_bauen()
         self._neu()
 
@@ -172,9 +225,9 @@ class Ansicht3D(QWidget):
         bild = np.zeros((h * s, b * s, 4), np.float32)
         tiefe = np.full((h * s, b * s), 1e9, np.float32)
         for fest in (True, False):
-            for d, farbe, deck in self.teile:
+            for d, farbe, deck, *n in self.teile:
                 if len(d) and (deck >= 1) == fest:
-                    dreiecke_malen(f(d).astype(np.float32), licht((d - self.mitte) @ R.T, farbe), bild, tiefe, np.float32(deck), fest)
+                    dreiecke_malen(f(d).astype(np.float32), licht((d - self.mitte) @ R.T, farbe, n[0] @ R.T if n else None), bild, tiefe, np.float32(deck), fest)
         if self.keule is not None and self.keule_an:
             d, fa, n = self.keule
             p = f(d).astype(np.float32)
@@ -207,16 +260,23 @@ class Ansicht3D(QWidget):
             self._bild = self._rendern(max(1, int(b * dpr)), max(1, int(h * dpr)), 2 if fein else 1)
         p.drawImage(QRectF(0, 0, b, h), self._bild)
         self._achsen(p, f)
+        if self.speise is not None:
+            q = f(self.speise[None])[0]
+            p.setPen(QPen(QColor(theme.AMBER), 1.8))
+            p.setBrush(QColor(theme.FELD))
+            p.drawEllipse(QPointF(q[0], q[1]), 4, 4)
+        if self.strom is not None:
+            legende_malen(p, QRectF(10, h - 44, min(130.0, b / 2 - 30), 40), ("Strom bei 1 W", theme.SKALA_STROM, [(0, "0"), (1, f"{self.strom:.2f} A".replace(".", ","))]))
         if self.muster is not None and self.keule_an:
             m = self.muster
-            br = min(210.0, b - 24)
+            br = min(210.0, b - 24) if self.strom is None else min(190.0, b / 2 - 10)
             legende_malen(p, QRectF(b - br - 10, h - 44, br, 40), ("Gewinn", theme.SKALA_STARK, [
                 (0, f"≤ {m.gewinn - DYNAMIK:.0f} dBi".replace("-", "−")), (1, f"{m.gewinn:.1f} dBi".replace(".", ",").replace("-", "−"))]))
 
     def _boden(self, p, f):
         """Raster unter der Platine als Maßstab."""
         weite = self.radius * 1.9
-        schritt = next(s for s in (5, 10, 20, 50, 100, 200, 500, 1000, 5000) if weite / s <= 6)
+        schritt = next((s for s in (2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000) if weite / s <= 6), 100000)
         z = self.mitte[2] - self.radius * (1.32 if self.keule is not None and self.keule_an else 0.5)
         n = int(weite // schritt)
         p.setPen(QPen(QColor(255, 255, 255, 20), 1))
@@ -225,7 +285,7 @@ class Ansicht3D(QWidget):
                 q = f(np.array([[self.mitte[0] + e[0] * schritt, self.mitte[1] + e[1] * schritt, z] for e in (a, c)]))
                 p.drawLine(QPointF(*q[0, :2]), QPointF(*q[1, :2]))
         p.setPen(QColor(theme.TEXT_GEDAEMPFT))
-        p.drawText(QPointF(10, 18), f"Raster {schritt} mm")
+        p.drawText(QPointF(10, 18), f"Raster {schritt} mm" if schritt < 1000 else f"Raster {schritt // 1000} m")
 
     def _achsen(self, p, f):
         l = self.radius * 1.5

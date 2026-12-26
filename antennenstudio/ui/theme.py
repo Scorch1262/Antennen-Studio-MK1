@@ -86,6 +86,7 @@ QLabel#KachelTitel {{ color: {TEXT_GEDAEMPFT}; font-size: 8pt; }}
 QLabel#Urteil {{ font-size: 15pt; font-weight: 700; letter-spacing: 0.5px; }}
 QLabel#ZeilenTitel {{ font-weight: 600; font-size: 9.5pt; }}
 
+QPushButton#Modus {{ padding: 6px 5px; font-size: 9pt; }}
 QPushButton {{ background: {FELD}; border: 1px solid {LINIE}; border-radius: 6px; padding: 6px 12px; }}
 QPushButton:hover {{ border-color: {TEAL}; color: {TEAL}; }}
 QPushButton:pressed {{ background: {AUSWAHL}; }}
@@ -140,6 +141,8 @@ QProgressBar::chunk {{ background: {TEAL}; border-radius: 4px; }}
 QTableView, QTableWidget {{ background: {FELD}; alternate-background-color: #12161B;
     border: 1px solid {LINIE}; border-radius: 8px; gridline-color: {LINIE};
     selection-background-color: {AUSWAHL}; selection-color: {TEAL}; outline: none; }}
+QHeaderView {{ background: {KARTE}; border: none; }}
+QTableCornerButton::section {{ background: {KARTE}; border: none; }}
 QHeaderView::section {{ background: {KARTE}; color: {TEXT_GEDAEMPFT}; border: none;
     border-bottom: 1px solid {LINIE}; padding: 5px 8px; font-weight: 600; font-size: 9pt; }}
 

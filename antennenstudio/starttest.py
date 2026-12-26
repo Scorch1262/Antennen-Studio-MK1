@@ -1,6 +1,6 @@
 """Probelauf mit Fenster für den Build: stimmt eine Antenne ab, lädt ein Beispiel und simuliert es.
 
-Aufruf: Antennen-Studio-MK1 --starttest <Ordner>. Dort liegen danach entwurf.png, platine.png und starttest.txt.
+Aufruf: Antennen-Studio-MK1 --starttest <Ordner>. Dort liegen danach entwurf.png, platine.png, draht.png, biegeplan.pdf und starttest.txt.
 Bleibt das Programm hängen, beendet es sich nach vier Minuten und schreibt vorher auf, wo es steht.
 """
 from __future__ import annotations
@@ -66,6 +66,15 @@ def laufen(app, f, ordner) -> int:
         ruhe(0.5)
         f.grab().save(os.path.join(ordner, "platine.png"))
         assert abs(f.ergebnis().ideal.f / 2.44e9 - 1) < 0.05, "Der Beispieldipol liegt nicht bei 2,44 GHz"
+        f._modus_setzen("draht")
+        f._form_gewaehlt("kleeblatt")
+        warte(lambda: f.arbeit is None and not f.stand["draht"]["alt"], 60)
+        ruhe(0.5)
+        f.grab().save(os.path.join(ordner, "draht.png"))
+        sage(f"Drahtantenne abgestimmt: {f.dent.name}, S11 {f.kach['s11'].wert.text()}, Zuschnitt {f.dplan.teile[0].zuschnitt:.1f} mm")
+        from .ui.biegeblatt import schreibe_biegeplan
+        schreibe_biegeplan(f.dent, f.dplan, os.path.join(ordner, "biegeplan.pdf"))
+        assert os.path.getsize(os.path.join(ordner, "biegeplan.pdf")) > 5000, "Der Biegeplan ist leer"
         sage("STARTTEST BESTANDEN")
         code = 0
     except Exception as e:  # noqa: BLE001

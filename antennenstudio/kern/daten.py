@@ -45,6 +45,34 @@ def speichere_projekt(pfad, ziel: Ziel, regler: Regler):
         json.dump(d, f, ensure_ascii=False, indent=1)
 
 
+def speichere_draht(pfad, ziel, masse: dict, von_hand: bool):
+    d = {"programm": APP_NAME, "version": __version__, "art": "draht", "frequenz_hz": ziel.f, "form": ziel.form, "vorgaben": ziel.vorgaben, "masse": masse, "von_hand": von_hand,
+         "draht": {"durchmesser": ziel.d, "biegeradius": ziel.biegeradius, "material": ziel.material, "isolierung": ziel.iso, "isolierdicke": ziel.iso_dicke}, "z0": ziel.z0}
+    with open(pfad, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+
+
+def lade_draht(pfad):
+    """Drahtantenne aus einer Entwurfsdatei: (Ziel, Maße, von Hand) oder None, wenn die Datei einen Platinenentwurf enthält."""
+    from .drahtentwurf import DRAHTMATERIAL, FORMEN, ISOLIERUNG, Drahtziel, entwirf
+    try:
+        with open(pfad, encoding="utf-8") as f:
+            d = json.load(f)
+        if d.get("art") != "draht":
+            return None
+        form, v, w = d["form"], dict(d["vorgaben"]), d["draht"]
+        if form not in FORMEN or w["material"] not in [q[0] for q in DRAHTMATERIAL] or w["isolierung"] not in [q[0] for q in ISOLIERUNG]:
+            raise ValueError("unbekannte Bauform oder unbekanntes Material")
+        if "biegungen" in v:
+            v["biegungen"] = tuple((float(a), float(b)) for a, b in v["biegungen"])
+        z = Drahtziel(float(d["frequenz_hz"]), form, v, float(w["durchmesser"]), float(w["biegeradius"]), w["material"], w["isolierung"], float(w["isolierdicke"]), float(d["z0"]))
+        m = {k: float(x) for k, x in d["masse"].items()}
+        entwirf(z, m)
+        return z, m, bool(d["von_hand"])
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
+        raise ModellFehler(f"Die Datei ist keine gültige Entwurfsdatei ({e}).") from None
+
+
 def lade_projekt(pfad) -> tuple[Ziel, Regler]:
     try:
         with open(pfad, encoding="utf-8") as f:

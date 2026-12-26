@@ -1,5 +1,16 @@
 # Änderungen
 
+## 1.1.0
+
+- Neue Betriebsart „Drahtantenne“: Dipol, Faltdipol, Groundplane, Yagi (2 bis 15 Elemente), Quad, Bi-Quad mit Reflektor, Cloverleaf und Skew-Planar,
+  Helix, verkürzte Wendelantenne und eigene Drahtformen
+- Maße werden auf die Wunschfrequenz abgestimmt oder von Hand vorgegeben und durchgerechnet
+- Biegeplan mit Zuschnitt, Anzeichenstellen, Biegewinkeln, Radien und Biegerichtung, als PDF mit Schablone 1:1 und als CSV
+- Drahtdurchmesser, Material, Biegeradius und Isolierung gehen in die Rechnung ein
+- Zirkularpolarisation mit Drehsinn und Achsenverhältnis, Stromverteilung im Draht
+- Drähte als STEP-Datei, Drahtentwürfe speichern und öffnen
+- Frequenzachsen zeigen unter 1,2 GHz MHz statt GHz
+
 ## 1.0.0
 
 - Erste Version

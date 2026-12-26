@@ -94,7 +94,7 @@ def main() -> int:
     for q, z in collect_dynamic_libs("OCP"):
         args += ["--add-binary", f"{q}{sep}{z}"]
     for m in ("OCP.OCP", "antennenstudio.selbsttest", "antennenstudio.starttest", "antennenstudio.kern.export_step", "antennenstudio.kern.export_gerber",
-              "antennenstudio.ui.bericht"):
+              "antennenstudio.ui.bericht", "antennenstudio.ui.biegeblatt"):
         args += ["--hidden-import", m]
     for m in ("tkinter", "matplotlib", "scipy", "IPython", "pytest", "PIL", "pandas", "PyQt5", "PyQt6", "vtkmodules", "vtk",
               "PySide6.QtWebEngineCore", "PySide6.QtQuick", "PySide6.QtQml", "PySide6.Qt3DCore", "PySide6.QtMultimedia", "PySide6.QtOpenGL",

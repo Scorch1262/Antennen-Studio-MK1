@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor, QImage, QPageLayout, QPageSize, QPainter, QPdf
 from .. import APP_NAME, __version__
 from ..kern.bewertung import ACHTUNG, GUT, INFO, KRITISCH
 from . import theme
+from .drahtbild import DUNKEL
 
 FARBE = {GUT: "#1B7F3B", ACHTUNG: "#9A6200", KRITISCH: "#B3261E", INFO: "#1F5FA8"}
 WORT = {GUT: "in Ordnung", ACHTUNG: "beachten", KRITISCH: "Problem", INFO: "Hinweis"}
@@ -54,7 +55,8 @@ def schreibe_bericht(f, pfad):
     if e is None:
         raise ModellFehler("Es gibt noch kein Ergebnis.")
     d = QTextDocument()
-    bilder = {"platte": _feldbild(f.feld, 420, 330), "keule": _bild(lambda p, r: f.ansicht.zeichne(p, 420, 330, 2.0, True), 420, 330)}
+    draht = f.modus == "draht"
+    bilder = {"platte": _bild(lambda p, r: f.dbild.zeichne(p, r, DUNKEL), 420, 330) if draht else _feldbild(f.feld, 420, 330), "keule": _bild(lambda p, r: f.ansicht.zeichne(p, 420, 330, 2.0, True), 420, 330)}
     f.ansicht._neu()
     for k in ("senden", "s11", "empfang", "z"):
         q = f.diag[k]
@@ -65,8 +67,8 @@ def schreibe_bericht(f, pfad):
         d.addResource(QTextDocument.ResourceType.ImageResource, QUrl(f"bild:{k}"), q)
     titel = f._name().replace("_", " ")
     entwurf = f.modus == "entwurf"
-    t = [f"<h1>{html.escape('Antennenentwurf' if entwurf else 'Antennenprüfung')}: {html.escape(titel)}</h1>",
-         f"<p class='g'>{datetime.date.today():%d.%m.%Y} · {APP_NAME} {__version__} · Feldsimulation im Zeitbereich (FDTD)</p>",
+    t = [f"<h1>{html.escape('Drahtantenne' if draht else 'Antennenentwurf' if entwurf else 'Antennenprüfung')}: {html.escape(titel)}</h1>",
+         f"<p class='g'>{datetime.date.today():%d.%m.%Y} · {APP_NAME} {__version__} · {'Feldrechnung nach der Momentenmethode' if draht else 'Feldsimulation im Zeitbereich (FDTD)'}</p>",
          f"<p class='i'>Ideale Frequenz: <b>{f.t_ideal.text()}</b></p>"]
     breit = 96 / 25.4 * (210 - 32)                                           # Bildbreiten rechnet das Textdokument mit 96 Punkten je Zoll
     b2, b3 = breit / 2 - 6, breit / 3 - 6
@@ -82,8 +84,9 @@ def schreibe_bericht(f, pfad):
     t.append("<h2 style='page-break-before:always'>Kennwerte</h2><table width='100%' cellspacing='0' cellpadding='5'>")
     for n, (a, b) in enumerate(f.kennwerte):
         t.append(f"<tr style='background:{'#F3F5F7' if n % 2 else '#FFFFFF'}'><td width='45%'>{html.escape(a)}</td><td>{html.escape(b)}</td></tr>")
-    t.append("</table><p class='g'>Die Werte stammen aus einer Simulation. Lötstopplack, Gehäuse und Bauteile in der Nähe verschieben die Frequenz in der Praxis um einige Prozent. "
-             "Vor der Serie eine Musterplatine messen.</p>")
+    t.append("</table><p class='g'>Die Werte stammen aus einer Simulation. " + ("Kabel, Halterung, Boden und Gegenstände in der Nähe verschieben die Frequenz in der Praxis um einige Prozent. "
+             "Nach dem Aufbau messen und nachgleichen." if draht else "Lötstopplack, Gehäuse und Bauteile in der Nähe verschieben die Frequenz in der Praxis um einige Prozent. "
+             "Vor der Serie eine Musterplatine messen.") + "</p>")
     d.setDefaultStyleSheet("h1 {font-size: 17pt; margin-bottom: 0;} h2 {font-size: 12pt; margin-top: 14px;} p, td {font-size: 9pt;} .g {color: #5A6370; font-size: 8pt;} .i {font-size: 12pt;}")
     d.setDefaultFont(theme_schrift())
     d.documentLayout().setPaintDevice(w)

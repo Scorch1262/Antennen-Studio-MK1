@@ -87,6 +87,11 @@ def koerperliste(modell: Modell):
 
 def schreibe_step(modell: Modell, pfad: str, name: str = "Antennenplatine", zusatz=()):
     """zusatz: weitere Körper (Name, Farbe rgb, Fläche, z unten, Höhe), zum Beispiel Bauteile."""
+    _dokument([(n, farbe, _koerper(f, float(a), float(b))) for n, farbe, f, a, b in [(n, FARBEN[c], f, a, b) for n, c, f, a, b in koerperliste(modell)] + list(zusatz)], pfad, name)
+
+
+def _dokument(koerper, pfad, name):
+    """Schreibt Körper (Name, Farbe rgb, Form) als Baugruppe."""
     from OCP.IFSelect import IFSelect_ReturnStatus
     from OCP.Interface import Interface_Static
     from OCP.Quantity import Quantity_Color, Quantity_TypeOfColor
@@ -102,8 +107,8 @@ def schreibe_step(modell: Modell, pfad: str, name: str = "Antennenplatine", zusa
     formen, farben = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main()), XCAFDoc_DocumentTool.ColorTool_s(doc.Main())
     wurzel = formen.NewShape()
     TDataStd_Name.Set_s(wurzel, TCollection_ExtendedString(name))
-    for n, farbe, flaeche, z0, d in [(n, FARBEN[c], f, a, b) for n, c, f, a, b in koerperliste(modell)] + list(zusatz):
-        k = formen.AddShape(_koerper(flaeche, float(z0), float(d)), False)
+    for n, farbe, form in koerper:
+        k = formen.AddShape(form, False)
         TDataStd_Name.Set_s(k, TCollection_ExtendedString(n))
         farben.SetColor(k, Quantity_Color(*farbe, Quantity_TypeOfColor.Quantity_TOC_sRGB), XCAFDoc_ColorType.XCAFDoc_ColorSurf)
         b = formen.AddComponent(wurzel, k, TopLoc_Location())
@@ -131,4 +136,68 @@ def _schreiben(w, pfad, gut):
         shutil.move(t, pfad)
 
 
-__all__ = ["koerperliste", "math", "schreibe_step"]
+def _rohrkoerper(weg, radius):
+    """Zieht einen Kreis entlang des Drahtes."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_MakePipe
+    from OCP.GC import GC_MakeArcOfCircle
+    from OCP.GeomAPI import GeomAPI_Interpolate
+    from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt
+    from OCP.collections import HArray1_gp_Pnt
+
+    from .drahtweg import Gerade, Wendel
+    pkt = lambda q: gp_Pnt(*(float(c) for c in q))                             # noqa: E731
+    kanten = []
+    if isinstance(weg, Wendel):
+        if weg.bein > 1e-3:
+            kanten.append(BRepBuilderAPI_MakeEdge(pkt(weg.p), pkt(weg.p + (0, 0, weg.bein))).Edge())
+        n = max(8, math.ceil(weg.windungen * 24))
+        q = weg.bei(np.linspace(0, 2 * math.pi * weg.windungen, n + 1))
+        a = HArray1_gp_Pnt(1, n + 1)
+        for i, x in enumerate(q, 1):
+            a.SetValue(i, pkt(x))
+        k = GeomAPI_Interpolate(a, False, 1e-6)
+        k.Perform()
+        kanten.append(BRepBuilderAPI_MakeEdge(k.Curve()).Edge())
+    else:
+        for s, p, t, n in weg.abschnitte():
+            if s.l < 1e-4:
+                continue
+            if isinstance(s, Gerade):
+                kanten.append(BRepBuilderAPI_MakeEdge(pkt(p), pkt(p + s.l * t)).Edge())
+            else:
+                f = lambda w: pkt(p + s.r * (math.sin(w) * t + (1 - math.cos(w)) * n))   # noqa: E731, B023
+                w = math.radians(s.winkel)
+                kanten.append(BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(pkt(p), f(w / 2), f(w)).Value()).Edge())
+    teile = []
+    # Wendel und Anschlussbein stoßen im Winkel aneinander, gebogene Drähte laufen überall tangential weiter
+    gruppen = [[k] for k in kanten] if isinstance(weg, Wendel) else [kanten]
+    if len(kanten) > 3 and np.linalg.norm(weg.ende() - weg.p) < 1e-3 and not weg.geschlossen:      # Anfang und Ende treffen sich mit einem Knick
+        gruppen = [kanten[:len(kanten) // 2], kanten[len(kanten) // 2:]]
+    for g in gruppen:
+        m = BRepBuilderAPI_MakeWire()
+        for k in g:
+            m.Add(k)
+        from OCP.BRepAdaptor import BRepAdaptor_Curve
+        from OCP.gp import gp_Vec
+        c, a, v = BRepAdaptor_Curve(g[0]), gp_Pnt(), gp_Vec()
+        c.D1(c.FirstParameter(), a, v)
+        kreis = BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(a, gp_Dir(v)), radius)).Edge()
+        teile.append(BRepOffsetAPI_MakePipe(m.Wire(), BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(kreis).Wire()).Face()).Shape())
+    return teile
+
+
+def schreibe_draht_step(entwurf, pfad: str, name: str):
+    """Drahtantenne als STEP: jeder Draht als runder Körper, Reflektorblech 1 mm dick."""
+    from shapely.geometry import box
+    zi = entwurf.ziel
+    koerper = []
+    farbe = FARBEN["Kupfer"] if zi.material.startswith(("Kupfer", "Messing", "Bronze")) else FARBEN["Metallkern"]
+    for q in entwurf.geometrie.draehte:
+        koerper += [(q.name, farbe, k) for k in _rohrkoerper(q.weg, zi.d / 2)]
+    for b in entwurf.geometrie.bleche:
+        koerper.append((b.name, FARBEN["Metallkern"], _koerper(box(-b.b / 2, -b.h / 2, b.b / 2, b.h / 2), b.z - 1.0, 1.0)))
+    _dokument(koerper, pfad, name)
+
+
+__all__ = ["koerperliste", "schreibe_draht_step", "schreibe_step"]

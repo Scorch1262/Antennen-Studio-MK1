@@ -30,7 +30,7 @@ def laufen(protokoll: str | None = None) -> int:
         sage(f"{APP_NAME} v{__version__} – Selbsttest, Python {sys.version.split()[0]}, {os.cpu_count()} Kerne")
         from shapely.geometry import MultiPolygon, box
 
-        from .kern import abstimmen, daten, entwurf, export_gerber, export_step, material, platine, simulation, step_lader
+        from .kern import abstimmen, biegeplan, daten, drahtentwurf, entwurf, export_gerber, export_step, material, platine, simulation, step_lader
         from .kern.modell import Lage, Modell, Speisung, viele
         t = time.time()
         d = Modell(box(-28, -6, 28, 6), 1.6, material.nach_name("Luft / kein Träger"), 35,
@@ -75,8 +75,24 @@ def laufen(protokoll: str | None = None) -> int:
             pf = os.path.join(o, "e.antenne")
             daten.speichere_projekt(pf, z, s.entwurf.regler)
             pruefe("Entwurf speichern und öffnen", daten.lade_projekt(pf)[0].f == z.f)
+            t = time.time()
+            for form, f0, soll in (("groundplane", 868e6, 1.8), ("yagi", 868e6, 10.5), ("kleeblatt", 5.8e9, 1.5)):
+                w = drahtentwurf.stimme_ab(drahtentwurf.Drahtziel(f0, form, d=0.8 if f0 > 1e9 else 2.0), guete="schnell")
+                e = drahtentwurf.rechne(w, "schnell")
+                db, g = abstimmen.s11_bei(e, f0), e.muster[e.bei(f0)].gewinn
+                pl = biegeplan.erstelle(w)
+                pruefe(f"Drahtantenne {w.name}", db < -15 and abs(g - soll) < 1.2, f"S11 {db:.1f} dB, Gewinn {g:.1f} dBi, Drahtbedarf {pl.drahtbedarf:.0f} mm, {time.time() - t:.0f} s")
+                t = time.time()
+            pf = os.path.join(o, "draht.stp")
+            export_step.schreibe_draht_step(w, pf, "Test")
+            q = step_lader.lade_im_prozess(pf)
+            pruefe("Drähte als STEP", len(q) == 3, f"{len(q)} Körper")
+            biegeplan.schreibe_csv(pl, os.path.join(o, "plan.csv"))
+            pf = os.path.join(o, "d.antenne")
+            daten.speichere_draht(pf, w.ziel, w.masse, False)
+            pruefe("Drahtentwurf speichern und öffnen", daten.lade_draht(pf)[1] == w.masse and daten.lade_draht(os.path.join(o, "e.antenne")) is None)
         import importlib
-        for n in ("ansicht3d", "bausteine", "bericht", "diagramm", "fenster", "plattenfeld"):
+        for n in ("ansicht3d", "bausteine", "bericht", "biegeblatt", "diagramm", "drahtbild", "drahtseite", "fenster", "plattenfeld"):
             importlib.import_module("antennenstudio.ui." + n)
         pruefe("Oberfläche laden", True, "Module vorhanden")
     except Exception:  # noqa: BLE001
