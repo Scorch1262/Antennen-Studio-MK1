@@ -3,16 +3,19 @@
 Lokales Programm für Windows und Mac (Apple-Chip), das Antennen auf Platinen und aus Draht simuliert und entwirft.
 Es arbeitet ohne Browser und ohne Internet.
 
-**Version 1.1.0**
+**Version 1.2.0**
 
 - **Platine prüfen:** STEP-Datei einer Platine laden, Material und Kupferdicke wählen, Simulation starten. Das Ergebnis zeigt die ideale
   Frequenz, das gesendete und empfangene Signal über dem Frequenzspektrum und die Abstrahlcharakteristik.
 - **Platine entwerfen:** Frequenz, Abstrahlung und Plattenform vorgeben, die Form lässt sich frei zeichnen. Der Vorschlag erscheint sofort und wird
-  live durchgerechnet und abgestimmt. Die fertige Antenne gibt es als STEP-Datei oder als Gerber-Paket für den Leiterplattenhersteller.
+  live durchgerechnet und abgestimmt. Lötpads, U.FL- oder SMA-Buchse setzt das Programm samt 50-Ω-Leitung dazu. Die fertige Platine gibt es als
+  STEP-Datei oder als Gerber-Paket für den Leiterplattenhersteller.
 - **Drahtantenne:** Dipol, Groundplane, Yagi, Quad, Bi-Quad, Cloverleaf, Helix und eigene Formen auf eine Frequenz abstimmen oder mit eigenen
   Maßen durchrechnen. Der Biegeplan nennt für jeden Draht Länge, Biegestellen, Winkel und Radien.
 
 ![Entwurf auf einer frei gezeichneten Platte](docs/entwurf.png)
+
+![Patchantenne mit SMA-Buchse an der Platinenkante](docs/anschluss.png)
 
 ![Cloverleaf-Antenne mit Biegeform und Abstrahlung](docs/draht.png)
 
@@ -58,17 +61,44 @@ Auf Macs mit Intel-Prozessor läuft die App nicht.
    einen Punkt ein, *Entf* löscht ihn. Alternativ den Umriss einer STEP-Datei übernehmen.
 4. **Material** und **Kupferschicht** wählen: FR4, Rogers, PTFE, Keramik, Polyimid, Aluminium- und Kupferkern oder eigene Werte aus dem Datenblatt.
 
+5. **Anschluss** wählen, siehe nächster Abschnitt.
+
 Nach jeder Änderung liegt der neue Vorschlag sofort auf der Platte. Kurz danach rechnet das Programm die Antenne durch und ändert Länge und
 Anpassung, bis sie auf der Wunschfrequenz sitzt. Passt eine Bauform nicht auf die Platte, nennt es die nötige Größe und die tiefste
 mögliche Frequenz.
 
 **Export:**
 
-- **STEP:** Platine, Kupferlagen und Durchkontaktierungen als eigene Körper mit Namen und Farben
-- **Gerber:** ZIP mit Kupfer, Lötstopplack, Kontur, Bohrdaten und Auftragsdatei (RS-274X mit X2-Angaben, Excellon)
+- **STEP:** Platine, Kupferlagen, Durchkontaktierungen und Buchse als eigene Körper mit Namen und Farben
+- **Gerber:** ZIP mit Kupfer, Lötstopplack, Lotpaste, Bestückungsdruck, Kontur, Bohrdaten und Auftragsdatei (RS-274X mit X2-Angaben, Excellon)
 - **Entwurf:** eigene Datei `.antenne` zum späteren Weiterarbeiten
 
 Dipol und Yagi-Antenne brauchen eine symmetrische Speisung, zum Beispiel über einen Balun.
+
+## Lötpads, U.FL- und SMA-Buchse
+
+Unter „Anschluss“ stehen fünf Möglichkeiten:
+
+| Anschluss | Footprint | Inverted-F und Patch | Dipol und Yagi |
+|---|---|---|---|
+| Ohne | nur der Speisepunkt | ja | ja |
+| Lötpads | Signalpad und Massepads, Größe, Raster und Bohrung einstellbar | ja | ja, ein Pad je Antennenhälfte |
+| U.FL | Hirose U.FL-R-SMT-1, kompatible Buchsen heißen auch IPEX oder MHF1 | ja | ja, direkt am Speisespalt |
+| SMA Kante | Amphenol 132289 oder Samtec SMA-J-P-X-ST-EM1, für 1,6 mm dicke Platinen | ja | nein, dort fehlt die Massefläche |
+| SMA senkrecht | vier Stifte im Raster 5,08 mm, zum Beispiel Amphenol 901-144 | ja | ja, die Anpassung leidet aber |
+
+- Das Programm sucht einen freien Platz und führt eine Leitung mit 50 Ω von der Antenne zur Buchse. Bohrungen, Kanten und Antenne bleiben frei, die
+  Massepads bekommen Durchkontaktierungen zur Massefläche.
+- **Verschieben:** Den Anschluss im Feld „Platte“ mit der Maus ziehen. Er rastet an der nächsten freien Stelle ein, die SMA-Buchse an der nächsten
+  geraden Kante. Die Richtung der Leitung lässt sich vorgeben. „Automatisch platzieren“ verwirft die eigene Lage.
+- **Simulation:** Zuerst wird die Antenne allein grob abgestimmt. Die weiteren Rechnungen laufen mit Leitung, Footprint und dem Metallkörper der
+  SMA-Buchse, eingespeist wird in der Buchse. Die Ergebnisse gelten damit für die Platine, wie sie am Kabel hängt. Das Kabel selbst ist nicht enthalten.
+  An kleinen Platinen wirkt sein Mantel mit und kann die Frequenz verschieben.
+- **Gerber:** Öffnungen im Lötstopplack, Lotpaste (U.FL und SMA Kante), Bestückungsdruck und Bohrungen für die Stifte sind dabei. Bei der SMA-Buchse
+  an der Kante reicht das Kupfer bis zum Rand. Das bei der Bestellung angeben, sonst zieht der Hersteller es zurück.
+- Vor der Bestellung die Maße mit dem Datenblatt der gekauften Buchse vergleichen. Nachbauten weichen manchmal ab.
+
+Passt der Anschluss nicht auf die Platte, bleibt die Antenne ohne ihn stehen und das Programm nennt den Grund.
 
 ## Platine prüfen
 
@@ -135,6 +165,9 @@ Zur Kontrolle wurden dieselben Antennen mit zwei unabhängigen Programmen gerech
 | Patch auf FR4 | Frequenz, Wirkungsgrad | 2,43 GHz, 47 % | 2,43 GHz, 48 % (openEMS) |
 | Dipol auf FR4 | Frequenz, Wirkungsgrad | 2,42 GHz, 95 % | 2,44 GHz, 94 % (openEMS) |
 | Yagi auf FR4 | Frequenz, Richtfaktor | 2,42 GHz, 6,9 dBi | 2,43 GHz, 6,8 dBi (openEMS) |
+| Inverted-F mit U.FL-Buchse | Frequenz, Wirkungsgrad | 2,45 GHz, 93 % | 2,46 GHz, 91 % (openEMS) |
+| Inverted-F mit SMA-Buchse an der Kante und 24 mm Leitung | Frequenz, Wirkungsgrad | 2,58 GHz, 86 % | 2,59 GHz, 86 % (openEMS) |
+| Inverted-F mit senkrechter SMA-Buchse | Frequenz, Wirkungsgrad | 2,53 GHz, 92 % | 2,55 GHz, 91 % (openEMS) |
 
 **Drahtantennen** rechnet es mit der Momentenmethode, dem Verfahren von NEC. Der Vergleich mit NEC-2 bei gleichen Maßen:
 

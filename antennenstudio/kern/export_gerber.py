@@ -39,11 +39,20 @@ def _region(ring, aus):
     aus.append("G37*")
 
 
-def flaechen_gerber(form: MultiPolygon, funktion: str, polung="Positive", attribut="Conductor") -> str:
-    """Füllt Flächen als Regionen; Löcher werden mit umgekehrter Polung ausgestanzt."""
+def flaechen_gerber(form: MultiPolygon, funktion: str, polung="Positive", attribut="Conductor", pads=None, pad_art="SMDPad,CuDef") -> str:
+    """Füllt Flächen als Regionen; Löcher werden mit umgekehrter Polung ausgestanzt. pads: Lötflächen, die zusätzlich als solche gekennzeichnet sind."""
     aus = _kopf(funktion, polung)
     if attribut:
         aus.append(f"%TA.AperFunction,{attribut}*%")
+    _flaechen(form, aus)
+    if pads is not None and not pads.is_empty:
+        aus.append(f"%TA.AperFunction,{pad_art}*%")
+        _flaechen(pads, aus)
+    aus += ["%TD*%", "M02*"] if attribut else ["M02*"]
+    return "\n".join(aus) + "\n"
+
+
+def _flaechen(form, aus):
     for p in sorted(form.geoms, key=lambda g: -g.area):
         _region(p.exterior, aus)
         if p.interiors:
@@ -51,8 +60,6 @@ def flaechen_gerber(form: MultiPolygon, funktion: str, polung="Positive", attrib
             for r in p.interiors:
                 _region(r, aus)
             aus.append("%LPD*%")
-    aus += ["%TD*%", "M02*"] if attribut else ["M02*"]
-    return "\n".join(aus) + "\n"
 
 
 def umriss_gerber(platte: Polygon, ringe) -> str:
@@ -71,24 +78,27 @@ def umriss_gerber(platte: Polygon, ringe) -> str:
 
 
 def bohrdatei(loecher, durchkontaktiert: bool, lagen=2) -> str:
-    """loecher: Liste (x, y, Durchmesser)."""
+    """loecher: Liste (x, y, Durchmesser, für einen Bauteilstift ja/nein)."""
+    loecher = [(x, y, round(d, 3), stift) for x, y, d, stift in loecher]
     art = f"Plated,1,{lagen},PTH" if durchkontaktiert else f"NonPlated,1,{lagen},NPTH"
-    groessen = sorted({round(d, 3) for *_, d in loecher})
+    groessen = sorted({(d, stift) for *_, d, stift in loecher})
     aus = ["M48", f"; #@! TF.GenerationSoftware,{APP_NAME},{APP_NAME},{__version__}", f"; #@! TF.FileFunction,{art}", "FMAT,2", "METRIC"]
-    for n, d in enumerate(groessen, 1):
+    for n, (d, stift) in enumerate(groessen, 1):
         if durchkontaktiert:
-            aus.append("; #@! TA.AperFunction,Plated,PTH,ViaDrill")
+            aus.append(f"; #@! TA.AperFunction,Plated,PTH,{'ComponentDrill' if stift else 'ViaDrill'}")
         aus.append(f"T{n}C{d:.3f}")
     aus += ["%", "G90", "G05"]
-    for n, d in enumerate(groessen, 1):
+    for n, g in enumerate(groessen, 1):
         aus.append(f"T{n}")
-        aus += [f"X{x:.4f}Y{y:.4f}" for x, y, q in loecher if round(q, 3) == d]
+        aus += [f"X{x:.4f}Y{y:.4f}" for x, y, *q in loecher if tuple(q) == g]
     aus += ["M30"]
     return "\n".join(aus) + "\n"
 
 
 def loetflaechen(modell: Modell, anschluss) -> tuple[MultiPolygon, MultiPolygon]:
-    """Öffnungen im Lötstopplack: am Anschlusspunkt oben und auf der Masse darunter, beim Dipol auf beiden Hälften."""
+    """Öffnungen im Lötstopplack: Lötflächen von Buchse oder Lötpads, sonst am Anschlusspunkt oben und auf der Masse darunter, beim Dipol auf beiden Hälften."""
+    if modell.buchse is not None:
+        return modell.buchse.maske_oben, modell.buchse.maske_unten
     oben, unten = modell.lage("Kupfer oben"), modell.lage("Kupfer unten")
     s = modell.speisung
     r = max(0.6, min(s.breite, 3.0) / 2 + 0.1) if s else 1.0
@@ -116,19 +126,24 @@ def dateien(modell: Modell, anschluss, name="Antenne") -> dict[str, str]:
     for r in modell.platte.interiors:
         k = _kreis(r)
         if k and k[2] <= 3.3:
-            kreise.append((k[0], k[1], round(2 * k[2], 3)))
+            kreise.append((k[0], k[1], round(2 * k[2], 3), False))
         else:
             konturen.append(r)
     leer = MultiPolygon()
-    d = {f"{n}-F_Cu.gtl": flaechen_gerber(oben.form, "Copper,L1,Top")}
+    b = modell.buchse
+    pad_art = "ComponentPad" if any(v.stift for v in modell.vias) else "SMDPad,CuDef"
+    d = {f"{n}-F_Cu.gtl": flaechen_gerber(oben.form, "Copper,L1,Top", pads=b and b.pads_oben, pad_art=pad_art)}
     if lagen == 2:
-        d[f"{n}-B_Cu.gbl"] = flaechen_gerber(unten.form if unten else leer, f"Copper,L{lagen},Bot")
+        d[f"{n}-B_Cu.gbl"] = flaechen_gerber(unten.form if unten else leer, f"Copper,L{lagen},Bot", pads=b and b.pads_unten, pad_art=pad_art)
     d[f"{n}-F_Mask.gts"] = flaechen_gerber(auf, "Soldermask,Top", "Negative", None)
     if lagen == 2:
         d[f"{n}-B_Mask.gbs"] = flaechen_gerber(ab, "Soldermask,Bot", "Negative", None)
+    for form, datei, funktion in ((b.paste_oben, "F_Paste.gtp", "Paste,Top"), (b.druck_oben, "F_Silkscreen.gto", "Legend,Top"), (b.druck_unten, "B_Silkscreen.gbo", "Legend,Bot")) if b else ():
+        if not form.is_empty:
+            d[f"{n}-{datei}"] = flaechen_gerber(form, funktion, attribut=None)
     d[f"{n}-Edge_Cuts.gm1"] = umriss_gerber(modell.platte, konturen)
     if modell.vias:
-        d[f"{n}-PTH.drl"] = bohrdatei([(v.x, v.y, v.d) for v in modell.vias], True, lagen)
+        d[f"{n}-PTH.drl"] = bohrdatei([(v.x, v.y, v.d, v.stift) for v in modell.vias], True, lagen)
     if kreise:
         d[f"{n}-NPTH.drl"] = bohrdatei(kreise, False, lagen)
     d[f"{n}-job.gbrjob"] = _auftrag(modell, n, d, lagen)
@@ -138,7 +153,8 @@ def dateien(modell: Modell, anschluss, name="Antenne") -> dict[str, str]:
 
 def _auftrag(m: Modell, n, d, lagen) -> str:
     x0, y0, x1, y1 = m.platte.bounds
-    art = {".gtl": "Copper,L1,Top", ".gbl": f"Copper,L{lagen},Bot", ".gts": "SolderMask,Top", ".gbs": "SolderMask,Bot", ".gm1": "Profile"}
+    art = {".gtl": "Copper,L1,Top", ".gbl": f"Copper,L{lagen},Bot", ".gts": "SolderMask,Top", ".gbs": "SolderMask,Bot", ".gm1": "Profile",
+           ".gtp": "SolderPaste,Top", ".gto": "Legend,Top", ".gbo": "Legend,Bot"}
     return json.dumps({
         "Header": {"GenerationSoftware": {"Vendor": APP_NAME, "Application": APP_NAME, "Version": __version__},
                    "CreationDate": datetime.datetime.now().astimezone().replace(microsecond=0).isoformat()},
@@ -160,7 +176,20 @@ def _liesmich(m: Modell, n, d) -> str:
             f"Material:  {m.material.name} (εr {komma(m.material.er)}, tan δ {komma(m.material.tand)})\n"
             f"Kupfer:    {komma(m.kupfer_um)} µm je Lage\n\n"
             "Diese Angaben bei der Bestellung eintragen. Eine andere Dicke oder ein anderes Material verstimmt die Antenne.\n"
-            "Der Lötstopplack ist am Anschlusspunkt offen.\n\nDateien:\n" + "".join(f"  {k}\n" for k in d)).replace("\n", "\r\n")
+            + _liesmich_anschluss(m) + "\nDateien:\n" + "".join(f"  {k}\n" for k in d)).replace("\n", "\r\n")
+
+
+def _liesmich_anschluss(m: Modell) -> str:
+    b = m.buchse
+    if b is None:
+        return "Der Lötstopplack ist am Anschlusspunkt offen.\n"
+    komma = lambda v: f"{v:.2f}".replace(".", ",")                           # noqa: E731
+    t = f"\nAnschluss: {b.name}\n           Signalpad bei X {komma(b.ort[0])} mm, Y {komma(b.ort[1])} mm, Leitung geht unter {b.winkel % 360:.0f}° ab\n"
+    if b.wahl.art == "sma_kante":
+        t += "           Kupfer und Lötflächen reichen dort bis an die Plattenkante. Das bei der Bestellung angeben, sonst zieht der Hersteller das Kupfer zurück.\n"
+    if b.unterseite:
+        t += "           Die Buchse wird von unten eingesteckt und oben verlötet.\n"
+    return t
 
 
 def schreibe_gerber(modell: Modell, anschluss, pfad: str, name="Antenne"):

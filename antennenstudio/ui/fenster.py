@@ -24,6 +24,7 @@ from ..kern.modell import ModellFehler
 from ..kern.simulation import PHI, THETA, Abgebrochen
 from ..kern.text import bandbreite, frequenz, mass, prozent, z
 from . import theme
+from .anschlusskarte import Anschlusskarte
 from .ansicht3d import Ansicht3D
 from .bausteine import Ablage, Kachel, Karte, Umbruchleiste, Umschalter, Werteliste, Zeile, reihe, text
 from .diagramm import SCHNITTE, SCHNITTE_DRAHT, Diagramm, Richtdiagramm
@@ -421,6 +422,11 @@ class Hauptfenster(Drahtseite, QMainWindow):
         self.t_material = k.dazu(text(""))
         lay.addWidget(k)
 
+        self.karte_an = Anschlusskarte("5 · Anschluss", self._zahl, self._knopf, self._raster)
+        self.karte_an.geaendert.connect(lambda neu: self._ziel_geaendert(regler=None if neu else self.regler))
+        lay.addWidget(self.karte_an)
+        self.nur_entwurf.append(self.karte_an)
+
         # ---- Prüfen: Speisung und Bereich
         k = Karte("3 · Speisepunkt")
         k.dazu(text("Hier wird das Funksignal eingespeist: zwischen Antenne und Masse."))
@@ -478,6 +484,7 @@ class Hauptfenster(Drahtseite, QMainWindow):
     def _arbeitsflaeche(self):
         self.feld = Plattenfeld()
         self.feld.umriss_geaendert.connect(self._umriss_geaendert)
+        self.feld.anschluss_gezogen.connect(self._anschluss_gezogen)
         self.feld.geklickt.connect(self._speisung_geklickt)
         self.feld.meldung.connect(lambda t: self.status.setText(t))
         self.wz_gruppe = QButtonGroup(self)
@@ -822,7 +829,13 @@ class Hauptfenster(Drahtseite, QMainWindow):
             return None
         w = next(a for a, q in self.w_knopf.items() if q.isChecked())
         r = self.richtung.value()
-        return Ziel(self.f_ziel.value() * 1e6, p, w, None if r < 0 else r, self.buendelung.currentIndex(), self.material_jetzt(), self.dicke.value(), self.kupfer_um.value())
+        return Ziel(self.f_ziel.value() * 1e6, p, w, None if r < 0 else r, self.buendelung.currentIndex(), self.material_jetzt(), self.dicke.value(), self.kupfer_um.value(),
+                    anschluss=self.karte_an.wahl())
+
+    def _anschluss_gezogen(self, x, y, fertig):
+        """Der Anschluss folgt der Maus und rastet an der nächsten freien Stelle ein. Die Antenne bleibt, wie sie ist."""
+        self.karte_an.verschiebe(x, y)
+        self._ziel_geaendert(fertig, regler=self.regler)
 
     def _werkzeug(self, a):
         self.wz[a].setChecked(True)
@@ -934,6 +947,7 @@ class Hauptfenster(Drahtseite, QMainWindow):
             q = g.takeAt(0).widget()
             q.setParent(None)
             q.deleteLater()
+        self.karte_an.zeige(e)
         if e is None:
             self.t_art.setText("–")
             self.feld.setze_kupfer([])
@@ -951,7 +965,7 @@ class Hauptfenster(Drahtseite, QMainWindow):
             g.addWidget(a, n, 0)
             g.addWidget(b, n, 1)
         m = e.modell(False)
-        self.feld.setze_kupfer(m.lagen, m.vias, m.speisung, e.anschluss, m.dicke, e.oben_rechnung)
+        self.feld.setze_kupfer(m.lagen, m.vias, m.speisung, e.anschluss, m.dicke, e.buchse.rechnung[0] if e.voll else e.oben_rechnung, e.buchse)
         self.ansicht.setze_modell(m)
 
     def _live_start(self):
@@ -1348,7 +1362,7 @@ class Hauptfenster(Drahtseite, QMainWindow):
         if self.modus == ENTWURF and self.entw:
             ziel_f = self.entw.ziel.f
             passt = entwurf.uebereinstimmung(e.muster[e.bei(ziel_f)], self.entw.ziel.wunsch, self.entw.winkel)
-            hinweise += self.entw.hinweise
+            hinweise += self.entw.hinweise + ([self.entw.buchse_fehlt] if self.entw.buchse_fehlt else [])
         mo = self.modell_jetzt()
         if draht:
             ziel_f = self.dent.ziel.f
@@ -1510,6 +1524,8 @@ class Hauptfenster(Drahtseite, QMainWindow):
                 zeilen.append(("Weitere Resonanz", f"{frequenz(q.f)}, S11 {z(q.s11, 1)} dB, abgestrahlt {prozent(q.anteil)}"))
         if self.modus == ENTWURF and self.entw:
             zeilen += [("Bauform", self.entw.name)] + [(a, mass(b)) for a, b in self.entw.masse]
+            if b := self.entw.buchse:
+                zeilen += [("Anschluss", b.name), ("Signalpad bei x / y", f"{z(b.ort[0], 2)} / {z(b.ort[1], 2)} mm")]
         if self.modus == DRAHT:
             name, ar = drahtentwurf.polarisation(m, self.d_form == "kleeblatt")
             zeilen += [("Polarisation", name + (f", Achsenverhältnis {z(ar, 1)} dB" if ar < 20 else "")), ("Bauform", self.dent.name)]
@@ -1604,8 +1620,10 @@ class Hauptfenster(Drahtseite, QMainWindow):
         if self.entw is None:
             self._meldung("Es gibt noch keinen Vorschlag zum Exportieren.")
             return False
-        if self.stand[ENTWURF]["alt"]:
-            a = QMessageBox.question(self, APP_NAME, "Die Antenne ist noch nicht fertig abgestimmt. Trotzdem exportieren?")
+        fragen = (["Der gewählte Anschluss hat keinen Platz und fehlt in der Datei."] if self.entw.buchse_fehlt else []) + (
+            ["Die Antenne ist noch nicht fertig abgestimmt."] if self.stand[ENTWURF]["alt"] else [])
+        if fragen:
+            a = QMessageBox.question(self, APP_NAME, " ".join(fragen) + " Trotzdem exportieren?")
             return a == QMessageBox.StandardButton.Yes
         return True
 
@@ -1658,6 +1676,7 @@ class Hauptfenster(Drahtseite, QMainWindow):
         n = self.kupfer.findData(float(q.kupfer_um))
         self.kupfer.setCurrentIndex(n if n >= 0 else self.kupfer.count() - 1)
         self.kupfer_um.setValue(q.kupfer_um)
+        self.karte_an.setze(q.anschluss)
         self.feld.bearbeiten = True
         self.feld.setze_umriss(q.platte)
         x0, y0, x1, y1 = q.platte.bounds

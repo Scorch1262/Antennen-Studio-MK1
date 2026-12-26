@@ -32,8 +32,10 @@ def bereich(entwurf: Entwurf) -> tuple[float, float]:
     return a * entwurf.ziel.f, b * entwurf.ziel.f
 
 
-def rechne_entwurf(entwurf: Entwurf, guete="normal", **k) -> Ergebnis:
-    return rechne(entwurf.modell(), *bereich(entwurf), guete, f_ziel=entwurf.ziel.f, **k)
+def rechne_entwurf(entwurf: Entwurf, guete="normal", voll=True, **k) -> Ergebnis:
+    """voll: mit Lötpads oder Buchse und ihrer Leitung, gespeist im Anschluss. Sonst die Antenne allein, gespeist am Fußpunkt."""
+    entwurf.voll = voll and entwurf.buchse is not None
+    return rechne(entwurf.modell_mit_buchse() if entwurf.voll else entwurf.modell(), *bereich(entwurf), guete, f_ziel=entwurf.ziel.f, **k)
 
 
 def s11_bei(e: Ergebnis, f) -> float:
@@ -117,52 +119,63 @@ def _ifa_suche(en: Entwurf, e: Ergebnis, r: Regler, p: float, f_res: float) -> R
 
 
 def stimme_ab(ziel: Ziel, bei_schritt=None, melde=None, abbruch=None, guete="normal", zwischen=None, start: Regler = Regler()) -> Schritt:
-    """Regelt den Entwurf ein. bei_schritt(Schritt) bekommt jedes Zwischenergebnis, damit die Oberfläche es zeigen kann."""
+    """Regelt den Entwurf ein. bei_schritt(Schritt) bekommt jedes Zwischenergebnis, damit die Oberfläche es zeigen kann.
+
+    Mit Buchse läuft die Grobabstimmung an der Antenne allein, die genauen Rechnungen enthalten Buchse und Leitung.
+    """
     r, f = start, ziel.f
     verlauf_f, verlauf_r, tiefen = [], [], []
     steht = False                                                             # Regler am Anschlag, weiteres Rechnen bringt nichts
     erste, grob, fein = True, [], []                                          # Listen aus (Güte in dB, Schritt)
     for n in range(1, 12):
         en = schlage_vor(ziel, r)
-        text = f"Schritt {n}: " + ("Grobabstimmung" if erste else "genaue Rechnung")
+        voll = en.buchse is not None and not erste
+        nur_grob = guete == "schnell" and en.buchse is None                   # ohne Buchse reicht dann die Grobabstimmung
+        text = f"Schritt {n}: " + ("Grobabstimmung" if erste else "Rechnung mit Anschluss" if voll else "genaue Rechnung")
         m = (lambda a, t, text=text: melde(a, text)) if melde else None
-        e = rechne_entwurf(en, "schnell" if erste else guete, melde=m, abbruch=abbruch, zwischen=zwischen)
+        e = rechne_entwurf(en, "schnell" if erste else guete, voll, melde=m, abbruch=abbruch, zwischen=zwischen)
         q = resonanz_nahe(e, f)
         abw = q.f / f - 1
         db = s11_bei(e, f)
         liste = grob if erste else fein
         liste.append((db, Schritt(n, en, e, False, text)))
         genau = abs(abw) < 0.0025 and db < q.s11 + 1.5
-        gut = db < (-14 if erste else -15)
+        gut = db < (-14 if erste else -15) and (not voll or abs(abw) < 0.012)
+        gewechselt = False
         am_ende = len(liste) >= 5 or steht
         tiefen.append(q.s11)
         wird_tiefer = len(tiefen) >= 2 and tiefen[-1] < tiefen[-2] - 1.0      # die Anpassung wird besser, nur die Frequenz sitzt noch nicht
         if len(liste) >= 3 and not wird_tiefer and min(w for w, _ in liste[-2:]) > min(w for w, _ in liste[:-2]) - 0.7 and not erste:
             am_ende = True                                                    # keine Verbesserung mehr
-        if erste and guete == "schnell" and (db < -17 or am_ende or (genau and len(liste) >= 3)) or not erste and (gut or am_ende or (genau and len(liste) >= 3)):
+        if erste and nur_grob and (db < -17 or am_ende or (genau and len(liste) >= 3)) or not erste and (gut or am_ende or (genau and len(liste) >= 3)):
             s = replace(min(liste, key=lambda w: w[0])[1], fertig=True)
             if bei_schritt:
                 bei_schritt(s)
             return s
         if bei_schritt:
             bei_schritt(liste[-1][1])
-        if erste and guete != "schnell" and (gut or am_ende):
+        if erste and not nur_grob and (gut or am_ende):
             if not gut:                                                       # vom besten Stand aus weiter
                 s = min(grob, key=lambda w: w[0])[1]
                 en, e, r = s.entwurf, s.ergebnis, s.entwurf.regler
                 q = resonanz_nahe(e, f)
                 abw, db = q.f / f - 1, s11_bei(e, f)
             erste, liste = False, fein
+            if en.buchse is not None:
+                gewechselt = True
+                verlauf_f, verlauf_r = [], []                                 # der Sprung kommt vom Anschluss, nicht von der letzten Änderung
         r = en.regler                                                         # enthält die gewählte Faltenzahl
-        verlauf_f.append((r, q.f))
+        if not gewechselt:
+            verlauf_f.append((r, q.f))
         p = 0.65 if r.falten else 1.0                                         # gefaltete Leiter reagieren stärker auf die Länge
         if len(verlauf_f) >= 2:                                               # wie stark die Länge auf die Frequenz wirkt
             (r0, f0), (r1, f1) = verlauf_f[-2:]
             if r0.falten == r1.falten and abs(r1.koppel / r0.koppel - 1) < 0.12 and abs(math.log(r1.laenge / r0.laenge)) > 0.004 and abs(math.log(f1 / f0)) > 0.002:
                 p = min(max(math.log(r1.laenge / r0.laenge) / math.log(f0 / f1), 0.45), 1.5)
         R = _widerstand(en, e, q.f)
-        verlauf_r.append((r.koppel, R))
-        if en.art in ("ifa", "mifa") and abs(math.log(q.f / f)) < 0.05 and q.s11 > -22:
+        if not gewechselt:
+            verlauf_r.append((r.koppel, R))
+        if en.art in ("ifa", "mifa") and (voll or abs(math.log(q.f / f)) < 0.05 and q.s11 > -22):
             pk = 0.6
             if len(verlauf_r) >= 2:                                           # wie stark der Abstand auf den Widerstand wirkt, zeigen die letzten beiden Rechnungen
                 (k0, w0), (k1, w1) = verlauf_r[-2:]
@@ -175,13 +188,27 @@ def stimme_ab(ziel: Ziel, bei_schritt=None, melde=None, abbruch=None, guete="nor
             lo, hi = en.grenzen["koppel"]
             eng = (0.85, 1.18) if q.s11 < -14 else (0.55, 1.6)                # schon gut angepasst: nur noch kleine Schritte
             k = float(np.clip(r.koppel * np.clip((e.z0 / R) ** pk, *eng), lo, hi))
-            # der Speiseabstand verschiebt die Resonanz etwas mit (an eigene Rechnungen angepasst)
-            neu = replace(r, laenge=r.laenge * float(q.f / f) ** p * float(k / r.koppel) ** 0.12, koppel=k)
+            mit = 0.12                                                        # der Speiseabstand verschiebt die Resonanz etwas mit (an eigene Rechnungen angepasst)
+            if voll:
+                if len(verlauf_f) >= 2:                                       # mit Buchse und Leitung zeigen es die letzten beiden Rechnungen
+                    (r0, f0), (r1, f1) = verlauf_f[-2:]
+                    if r0.falten == r1.falten and abs(math.log(r1.koppel / r0.koppel)) > 0.05:
+                        mit = p * float(np.clip((math.log(f1 / f0) + math.log(r1.laenge / r0.laenge) / p) / math.log(r1.koppel / r0.koppel), 0.0, 0.5))
+                if q.s11 < -17:                                               # Anpassung gut genug, nur noch die Frequenz nachstellen
+                    k = r.koppel
+            neu = replace(r, laenge=r.laenge * float(q.f / f) ** p * float(k / r.koppel) ** mit, koppel=k)
         elif en.art in ("ifa", "mifa"):
             neu = _ifa_suche(en, e, r, p, q.f) if db > -22 else r
         else:
             laenge = r.laenge * float(np.clip((q.f / f) ** p, 0.75, 1.35)) if abs(abw) > 0.001 else r.laenge
             neu = replace(r, laenge=laenge, koppel=_neue_koppel(en, r, R, verlauf_r) if q.s11 > -15 else r.koppel)
+        if voll and abs(abw) > 0.004:                                         # Wunschfrequenz liegt zwischen zwei Rechnungen: dazwischen gehen
+            gleich = [(math.log(b / f), a) for a, b in verlauf_f if a.falten == r.falten]
+            hoch, tief = min((q for q in gleich if q[0] > 0), key=lambda q: q[0], default=None), max((q for q in gleich if q[0] < 0), key=lambda q: q[0], default=None)
+            if hoch and tief and hoch[0] - tief[0] > 0.01 and r in (hoch[1], tief[1]):
+                t = min(max(-tief[0] / (hoch[0] - tief[0]), 0.12), 0.88)
+                mix = lambda a, b: a ** (1 - t) * b ** t                      # noqa: B023,E731
+                neu = replace(r, laenge=mix(tief[1].laenge, hoch[1].laenge), koppel=mix(tief[1].koppel, hoch[1].koppel))
         versuche = [replace(neu, laenge=r.laenge * (neu.laenge / r.laenge) ** t) for t in (0.6, 0.3, 0.0)]
         if r.falten:
             versuche.insert(0, replace(neu, falten=max(r.falten + 1, 1)))
@@ -191,7 +218,7 @@ def stimme_ab(ziel: Ziel, bei_schritt=None, melde=None, abbruch=None, guete="nor
                 break
             except PasstNicht:
                 continue
-        steht = v.falten == r.falten and abs(math.log(v.laenge / r.laenge)) < 1e-3 and abs(v.koppel - r.koppel) < 1e-3
+        steht = not gewechselt and v.falten == r.falten and abs(math.log(v.laenge / r.laenge)) < 1e-3 and abs(v.koppel - r.koppel) < 1e-3
         r = v
     return replace(min(fein or grob, key=lambda w: w[0])[1], fertig=True)
 

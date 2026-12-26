@@ -42,6 +42,7 @@ def pfad_aus(form) -> QPainterPath:
 class Plattenfeld(QWidget):
     umriss_geaendert = Signal(bool)              # True: Bearbeitung abgeschlossen, False: noch beim Ziehen
     geklickt = Signal(float, float)              # Speisepunkt setzen (mm)
+    anschluss_gezogen = Signal(float, float, bool)       # neue Lage der Buchse (mm), True: losgelassen
     meldung = Signal(str)
 
     def __init__(self):
@@ -62,6 +63,10 @@ class Plattenfeld(QWidget):
         self.lagen = []                          # (Pfad, Farbe, Name, z)
         self.rechenpfad = None
         self.vias, self.speisung, self.anschluss = [], None, None
+        self.buchse = None                       # anschluss.Eingebaut
+        self._buchse_zug = None                  # Abstand Maus zu Signalpad beim Verschieben
+        self._buchse_ziel = None
+        self._ueber = False                      # Maus steht über der Buchse
         self.unterseite = False
         self.ergebnis, self.nummer, self.strom_an, self.laeuft = None, 0, False, True
         self.bemassung = True
@@ -133,7 +138,7 @@ class Plattenfeld(QWidget):
         self.umriss_geaendert.emit(True)
 
     # ------------------------------------------------------------------ Anzeige
-    def setze_kupfer(self, lagen, vias=(), speisung=None, anschluss=None, dicke=1.6, rechnung=None):
+    def setze_kupfer(self, lagen, vias=(), speisung=None, anschluss=None, dicke=1.6, rechnung=None, buchse=None):
         """rechnung: oberes Kupfer, wie es in die Rechnung eingeht (ohne verlängerte Zuleitung); nur dort gibt es Ströme."""
         self.lagen = []
         self.rechenpfad = pfad_aus(rechnung) if rechnung is not None else None
@@ -147,7 +152,7 @@ class Plattenfeld(QWidget):
                 farbe = theme.KUPFER_INNEN
                 innen += 1
             self.lagen.append((pfad_aus(q.form), farbe, q.name, q.z))
-        self.vias, self.speisung, self.anschluss = list(vias), speisung, anschluss
+        self.vias, self.speisung, self.anschluss, self.buchse = list(vias), speisung, anschluss, buchse
         self.update()
 
     def setze_ergebnis(self, e, nummer=0):
@@ -227,6 +232,7 @@ class Plattenfeld(QWidget):
             p.fillPath(pf, c)
             if self.strom_an and self.ergebnis is not None and name in self.ergebnis.stroeme:
                 self._strom_malen(p, self.rechenpfad if name == "Kupfer oben" and self.rechenpfad is not None else pf, name, 1.0 if oben else 0.55)
+        self._pads_malen(p, duenn)
         for v in self.vias:
             p.setPen(QPen(QColor("#E8C49A"), 0.12))
             p.setBrush(QColor(theme.FELD))
@@ -242,6 +248,26 @@ class Plattenfeld(QWidget):
         if platte is not None and self.bemassung:
             self._masse_malen(p, platte)
         self._beschriften(p)
+
+    def _pads_malen(self, p, duenn):
+        """Lötflächen, Bestückungsdruck und Umriss der Buchse (Koordinaten in mm)."""
+        b = self.buchse
+        if b is None:
+            return
+        gegen, vorn = (b.maske_oben, b.maske_unten) if self.unterseite else (b.maske_unten, b.maske_oben)
+        gold = QColor(theme.LOETFLAECHE)
+        gold.setAlpha(70)
+        p.fillPath(pfad_aus(gegen), gold)
+        gold.setAlpha(235)
+        p.fillPath(pfad_aus(vorn), gold)
+        p.fillPath(pfad_aus(b.druck_unten if self.unterseite else b.druck_oben), QColor("#F2F4F5"))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(theme.TEXT_GEDAEMPFT), 1.1 * duenn, Qt.PenStyle.SolidLine if b.unterseite == self.unterseite else Qt.PenStyle.DashLine))
+        for f in b.schatten:
+            p.drawPath(pfad_aus(f))
+        if self.bearbeiten and b.beweglich and (self._ueber or self._buchse_zug is not None):
+            p.setPen(QPen(QColor(theme.AMBER), 1.8 * duenn))
+            p.drawPath(pfad_aus(b.hof))
 
     def _rasterlinien(self, p):
         schritt = next(s for s in (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000) if s * self.k >= 12)
@@ -324,6 +350,21 @@ class Plattenfeld(QWidget):
         s = self.speisung
         a, b = self._bild(*s.p[:2]), self._bild(*s.n[:2])
         m = (a + b) / 2
+        if self.buchse is not None:                                          # die Buchse zeigt selbst, wo eingespeist wird
+            q = self.buchse
+            x0, y0, x1, y1 = q.hof.bounds
+            c, s = math.cos(math.radians(q.winkel)), math.sin(math.radians(q.winkel))
+            p.setFont(schrift(8))
+            b = p.fontMetrics().horizontalAdvance(q.kurz) + 10
+            if q.wahl.art == "sma_kante":                                    # vor der Kante ragt die Buchse hinaus, das Schild kommt daneben
+                o = self._bild((x0 + x1) / 2, y1) + QPointF(-b / 2, -14) if abs(c) > 0.7 else self._bild(x0 if self.unterseite else x1, (y0 + y1) / 2) + QPointF(6, 0)
+            elif abs(c) > 0.7:                                               # Schild auf die Seite, zu der keine Leitung geht
+                o = self._bild(x0 if c > 0 else x1, (y0 + y1) / 2)
+                o += QPointF(-b - 6 if (c > 0) != self.unterseite else 6, 0)
+            else:
+                o = self._bild((x0 + x1) / 2, y0 if s > 0 else y1) + QPointF(-b / 2, 14 if s > 0 else -14)
+            self._schild(p, o, q.kurz, theme.AMBER if self._ueber else theme.TEAL)
+            return
         p.setPen(QPen(QColor(theme.DUNKEL_SCHRIFT), 4.5))
         p.drawEllipse(m, 9, 9)
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -481,7 +522,12 @@ class Plattenfeld(QWidget):
             self._pan = p
             return
         q = self._fang(p)
-        if self.werkzeug == WAHL:
+        if self.werkzeug == WAHL and self._griff_bei(p) is None and self._auf_buchse(p):
+            w = self._welt(p)
+            self._buchse_zug = (self.buchse.ort[0] - w[0], self.buchse.ort[1] - w[1])
+            self._gewaehlt = None
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        elif self.werkzeug == WAHL:
             self._gewaehlt = self._griff_bei(p)
             self._zug = p if self._gewaehlt is not None else None
             if self._gewaehlt is None:
@@ -513,6 +559,10 @@ class Plattenfeld(QWidget):
             self.mx -= (-1 if self.unterseite else 1) * d.x() / self.k
             self.my += d.y() / self.k
             self._pan = p
+        elif self._buchse_zug is not None:
+            w = self._welt(p)
+            self._buchse_ziel = (w[0] + self._buchse_zug[0], w[1] + self._buchse_zug[1])
+            self.anschluss_gezogen.emit(*self._buchse_ziel, False)
         elif self._zug is not None and self._gewaehlt is not None:
             q = self._fang(p, bool(ev.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             if self.kreis:
@@ -528,11 +578,26 @@ class Plattenfeld(QWidget):
                     self._entwurf.append(q)
             elif self.werkzeug in (RECHTECK, KREIS):
                 self._entwurf[1] = self._fang(p)
+        elif self.werkzeug == WAHL and self.bearbeiten:
+            u = self._griff_bei(p) is None and self._auf_buchse(p)
+            if u != self._ueber:
+                self._ueber = u
+                self.setCursor(Qt.CursorShape.OpenHandCursor if u else Qt.CursorShape.ArrowCursor)
         self.update()
+
+    def _auf_buchse(self, p) -> bool:
+        b = self.buchse
+        return b is not None and b.beweglich and self.bearbeiten and b.hof.buffer(3 / self.k).contains(Point(self._welt(p)))
 
     def mouseReleaseEvent(self, ev):
         self._pan = None
-        if self._zug is not None:
+        if self._buchse_zug is not None:
+            self._buchse_zug = None
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            if self._buchse_ziel is not None:
+                w, self._buchse_ziel = self._buchse_ziel, None
+                self.anschluss_gezogen.emit(*w, True)
+        elif self._zug is not None:
             self._zug = None
             self.umriss_geaendert.emit(True)
         elif self._entwurf and self.werkzeug == FREIHAND:
@@ -578,7 +643,7 @@ class Plattenfeld(QWidget):
             return
         if self.werkzeug == POLYGON and len(self._entwurf) >= 3:
             self._abschliessen(self._entwurf)
-        elif self.werkzeug == WAHL and self.punkte and self._griff_bei(ev.position()) is None:
+        elif self.werkzeug == WAHL and self.punkte and self._griff_bei(ev.position()) is None and not self._auf_buchse(ev.position()):
             q = self._welt(ev.position())
             n = len(self.punkte)
             d = [LineString([self.punkte[i], self.punkte[(i + 1) % n]]).distance(Point(q)) for i in range(n)]

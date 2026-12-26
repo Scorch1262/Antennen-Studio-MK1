@@ -51,6 +51,16 @@ def _koerper(flaeche, z0, dicke):
     return BRepPrimAPI_MakePrism(f.Face(), gp_Vec(0, 0, dicke)).Shape()
 
 
+def _buchse(k):
+    """Körper eines Anschlusses: Prisma oder Zylinder."""
+    if k.flaeche is not None:
+        return _koerper(k.flaeche, k.z0, k.z1 - k.z0)
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    p, q = np.asarray(k.p0, float), np.asarray(k.p1, float)
+    return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*map(float, p)), gp_Dir(*map(float, q - p))), float(k.r), float(np.linalg.norm(q - p))).Shape()
+
+
 def _rohr(v, lochwand=0.025):
     """Durchkontaktierung als Kupferhülse."""
     from shapely.geometry import Point
@@ -87,7 +97,10 @@ def koerperliste(modell: Modell):
 
 def schreibe_step(modell: Modell, pfad: str, name: str = "Antennenplatine", zusatz=()):
     """zusatz: weitere Körper (Name, Farbe rgb, Fläche, z unten, Höhe), zum Beispiel Bauteile."""
-    _dokument([(n, farbe, _koerper(f, float(a), float(b))) for n, farbe, f, a, b in [(n, FARBEN[c], f, a, b) for n, c, f, a, b in koerperliste(modell)] + list(zusatz)], pfad, name)
+    teile = [(n, farbe, _koerper(f, float(a), float(b))) for n, farbe, f, a, b in [(n, FARBEN[c], f, a, b) for n, c, f, a, b in koerperliste(modell)] + list(zusatz)]
+    if modell is not None and modell.buchse is not None:
+        teile += [(k.name, k.farbe, _buchse(k)) for k in modell.buchse.koerper]
+    _dokument(teile, pfad, name)
 
 
 def _dokument(koerper, pfad, name):

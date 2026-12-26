@@ -30,7 +30,7 @@ def laufen(protokoll: str | None = None) -> int:
         sage(f"{APP_NAME} v{__version__} – Selbsttest, Python {sys.version.split()[0]}, {os.cpu_count()} Kerne")
         from shapely.geometry import MultiPolygon, box
 
-        from .kern import abstimmen, biegeplan, daten, drahtentwurf, entwurf, export_gerber, export_step, material, platine, simulation, step_lader
+        from .kern import abstimmen, anschluss, biegeplan, daten, drahtentwurf, entwurf, export_gerber, export_step, material, platine, simulation, step_lader
         from .kern.modell import Lage, Modell, Speisung, viele
         t = time.time()
         d = Modell(box(-28, -6, 28, 6), 1.6, material.nach_name("Luft / kein Träger"), 35,
@@ -72,6 +72,22 @@ def laufen(protokoll: str | None = None) -> int:
             import zipfile
             n = zipfile.ZipFile(pf).namelist()
             pruefe("Gerber schreiben", any(x.endswith(".gtl") for x in n) and any(x.endswith(".gm1") for x in n) and any(x.endswith(".drl") for x in n), f"{len(n)} Dateien")
+            t = time.time()
+            for art, wunsch in (("pads", "beidseitig"), ("sma_kante", "rundum"), ("sma_steck", "einseitig"), ("ufl", "rundum")):
+                zb = entwurf.Ziel(2.45e9, box(0, 0, 70, 60), wunsch, anschluss=anschluss.Anschluss(art))
+                q = entwurf.schlage_vor(zb)
+                pruefe(f"Anschluss „{anschluss.ARTEN[art][0]}“ platzieren", q.buchse is not None, q.buchse_fehlt or f"{q.buchse.name}, Leitung {q.buchse.laenge:.1f} mm")
+                pf = os.path.join(o, art + ".zip")
+                export_gerber.schreibe_gerber(q.modell(False), q.anschluss, pf, art)
+                export_step.schreibe_step(q.modell(False), os.path.join(o, art + ".stp"))
+            pruefe("Lotpaste und Bestückungsdruck", {"ufl-F_Paste.gtp", "ufl-F_Silkscreen.gto"} <= set(zipfile.ZipFile(pf).namelist()))
+            q = platine.erkenne(step_lader.lade_im_prozess(os.path.join(o, "sma_steck.stp")), "x")
+            k = platine.speisungen_suchen(q.lagen, q.vias)
+            pruefe("SMA-Buchse aus STEP wiederfinden", bool(k) and "Buchse" in k[0][2] and len(q.vias) == 5, k[0][2] if k else "keine Speisung")
+            zb = entwurf.Ziel(2.45e9, box(0, 0, 60, 40), anschluss=anschluss.Anschluss("ufl"))
+            u = abstimmen.stimme_ab(zb, guete="schnell")
+            db = abstimmen.s11_bei(u.ergebnis, zb.f)
+            pruefe("Abstimmen mit U.FL-Buchse", u.entwurf.voll and db < -12, f"S11 bei Wunschfrequenz {db:.1f} dB, {time.time() - t:.0f} s")
             pf = os.path.join(o, "e.antenne")
             daten.speichere_projekt(pf, z, s.entwurf.regler)
             pruefe("Entwurf speichern und öffnen", daten.lade_projekt(pf)[0].f == z.f)
@@ -92,7 +108,7 @@ def laufen(protokoll: str | None = None) -> int:
             daten.speichere_draht(pf, w.ziel, w.masse, False)
             pruefe("Drahtentwurf speichern und öffnen", daten.lade_draht(pf)[1] == w.masse and daten.lade_draht(os.path.join(o, "e.antenne")) is None)
         import importlib
-        for n in ("ansicht3d", "bausteine", "bericht", "biegeblatt", "diagramm", "drahtbild", "drahtseite", "fenster", "plattenfeld"):
+        for n in ("anschlusskarte", "ansicht3d", "bausteine", "bericht", "biegeblatt", "diagramm", "drahtbild", "drahtseite", "fenster", "plattenfeld"):
             importlib.import_module("antennenstudio.ui." + n)
         pruefe("Oberfläche laden", True, "Module vorhanden")
     except Exception:  # noqa: BLE001

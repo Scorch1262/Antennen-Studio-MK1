@@ -1,7 +1,7 @@
 """Probelauf mit Fenster für den Build: stimmt eine Antenne ab, lädt ein Beispiel und simuliert es.
 
-Aufruf: Antennen-Studio-MK1 --starttest <Ordner>. Dort liegen danach entwurf.png, platine.png, draht.png, biegeplan.pdf und starttest.txt.
-Bleibt das Programm hängen, beendet es sich nach vier Minuten und schreibt vorher auf, wo es steht.
+Aufruf: Antennen-Studio-MK1 --starttest <Ordner>. Dort liegen danach entwurf.png, anschluss.png, platine.png, draht.png, biegeplan.pdf und starttest.txt.
+Bleibt das Programm hängen, beendet es sich nach sechs Minuten und schreibt vorher auf, wo es steht.
 """
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import os
 import sys
 import time
 
-GRENZE = 240      # s
+GRENZE = 360      # s
 
 
 def laufen(app, f, ordner) -> int:
@@ -57,6 +57,13 @@ def laufen(app, f, ordner) -> int:
         a = np.frombuffer(b.constBits(), np.uint8)
         sage(f"3D-Bild {b.width()} x {b.height()}, Streuung der Helligkeit {a.std():.0f}")
         assert a.std() > 12, "Die 3D-Ansicht bleibt leer"
+        f.k_strom.setChecked(False)
+        f.karte_an.knoepfe["ufl"].click()
+        warte(lambda: not f.stand["entwurf"]["alt"], 120)
+        ruhe(0.5)
+        f.grab().save(os.path.join(ordner, "anschluss.png"))
+        assert f.entw.voll and f.entw.buchse is not None, "Die Buchse fehlt in der Rechnung"
+        sage(f"Mit U.FL-Buchse abgestimmt: {f.t_ideal.text()}, S11 {f.kach['s11'].wert.text()}, Leitung {f.entw.buchse.laenge:.1f} mm")
         f.lade(os.path.join(f.beispiele, "Dipol-2G4.stp"), merken=False)
         warte(lambda: f.arbeit is None and f.pl is not None, 60)
         f.f_bis.setValue(4000)

@@ -221,6 +221,7 @@ def auswerten(p: Platine):
             p.hinweise.append("Kupfer aus den eingefärbten Flächen der Platine übernommen.")
     p.lagen = _lagen(stuecke, h)
     p.vias = _vias_ordnen(vias, p.lagen, h)
+    p.lagen = _loecher_schliessen(p.lagen, p.vias)
     p.metall = [Metallteil(b.teil.name, b.d) for b in p.teile if b.rolle == "metall"]
     if p.metall and any(not b.teil.fest for b in p.teile if b.rolle == "metall"):
         p.hinweise.append("Ein Metallteil besteht nur aus Flächen und kann in der Rechnung fehlen.")
@@ -315,6 +316,20 @@ def _lagen(stuecke, h) -> list[Lage]:
             n = f"Innenlage {innen}"
         aus.append(Lage(n, float(z), form))
     return aus[::-1]
+
+
+def _loecher_schliessen(lagen, vias) -> list[Lage]:
+    """Füllt die Bohrungen der Durchkontaktierungen im Kupfer. Elektrisch ändert das nichts, denn die Hülse ist aus Metall; das
+    Rechengitter braucht dann aber keine feinen Kreise und verliert schmale Lötaugen nicht."""
+    aus = []
+    for q in lagen:
+        dazu = [Point(v.x, v.y).buffer(v.d / 2 + 0.03, 16) for v in vias if v.z0 - 0.05 <= q.z <= v.z1 + 0.05]
+        if dazu and not q.form.is_empty:
+            baum = STRtree(dazu)
+            treffer = sorted({int(i) for g in q.form.geoms for i in baum.query(g, predicate="intersects")})
+            q = Lage(q.name, q.z, viele(unary_union([q.form, *(dazu[i] for i in treffer)]))) if treffer else q
+        aus.append(q)
+    return aus
 
 
 def _vias_ordnen(vias, lagen, h) -> list[Via]:
@@ -440,6 +455,26 @@ def speisungen_suchen(lagen, vias, grenze=2.6) -> list[tuple[float, Speisung, st
                 anderes = next((netz_von[id(t)] for g in nz for m2, t in g if m2 == k and t.contains(Point(innen))), None)
                 guete = 4.0 * (1.5 if anderes == 0 or mein == 0 else 0.8) * (1.0 if anderes != mein else 0.8) / (1 + 0.15 * abs(a.z - q.z))
                 aus.append((guete, Speisung((*map(float, innen), q.z), (*map(float, innen), a.z), min(w, 3.0)), f"Leiterende über „{a.name}“"))
+        # Signalstift einer bedrahteten Buchse: kleines Lötauge mit Bohrung in einer runden Aussparung der Massefläche
+        for t in teile:
+            v = next((v for v in vias if v.d >= 0.6 and Polygon(t.exterior).contains(Point(v.x, v.y))), None)
+            if t.area > 25 or v is None or t.distance(Point(v.x, v.y)) > v.d:
+                continue
+            for m in teile:
+                if m is t or not any(Polygon(r).contains(t) for r in m.interiors):
+                    continue
+                stifte = sum(1 for w in vias if w is not v and 1.5 < math.hypot(w.x - v.x, w.y - v.y) < 6 and m.distance(Point(w.x, w.y)) < w.d / 2 + 0.1)
+                if stifte < 3:
+                    continue
+                spalte = []
+                for rx, ry in ((-1, 0), (1, 0), (0, -1), (0, 1)):                # waagerecht oder senkrecht über die Aussparung
+                    s = LineString([(v.x, v.y), (v.x + 12 * rx, v.y + 12 * ry)])
+                    a = max((math.hypot(x - v.x, y - v.y) for x, y in shapely.get_coordinates(s.intersection(t))), default=0.0)
+                    b = s.intersection(m).distance(Point(v.x, v.y))
+                    if a > 0 and 0.1 < b - a <= grenze:
+                        spalte.append((round(b - a, 2), Speisung((v.x + a * rx, v.y + a * ry, q.z), (v.x + b * rx, v.y + b * ry, q.z), 1.0)))
+                if spalte:
+                    aus.append((5.5, min(spalte, key=lambda k: k[0])[1], f"Buchse mit Stiften in „{q.name}“"))
     aus.sort(key=lambda t: -t[0])
     fertig = []
     for g in aus:

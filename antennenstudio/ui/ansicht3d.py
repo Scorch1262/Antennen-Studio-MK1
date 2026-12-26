@@ -124,7 +124,12 @@ class Ansicht3D(QWidget):
                 self.teile.append((prisma(q.form, z0, z1), theme.rgb(theme.KUPFER), 1.0))
             for q in m.metall:
                 self.teile.append((q.dreiecke, theme.rgb(theme.METALL), 1.0))
+            netze = [(k.dreiecke(), k.farbe) for k in m.buchse.koerper] if m.buchse is not None else []
+            self.teile += [(d, f, 1.0) for d, f in netze]
             (x0, y0, z0), (x1, y1, z1) = m.grenzen
+            if netze:
+                q = np.concatenate([d.reshape(-1, 3) for d, _ in netze])
+                (x0, y0, z0), (x1, y1, z1) = np.minimum((x0, y0, z0), q.min(0)), np.maximum((x1, y1, z1), q.max(0))
             self.mitte = np.array([(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2])
             self.radius = max(8.0, math.dist((x0, y0, z0), (x1, y1, z1)) / 2)
         self.teile += list(extra or [])

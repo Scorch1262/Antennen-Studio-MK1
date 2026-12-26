@@ -1,5 +1,16 @@
 # Änderungen
 
+## 1.2.0
+
+- Anschlüsse im Platinenentwurf: Lötpads mit einstellbarer Größe, Raster und Bohrung, U.FL-Buchse, SMA-Buchse für die Kante (zwei Footprints) und
+  senkrechte SMA-Buchse mit vier Stiften
+- Automatische Platzierung mit 50-Ω-Leitung, Durchkontaktierungen zur Masse und Abständen zu Bohrungen, Kanten und Antenne
+- Anschluss mit der Maus verschieben, Richtung der Leitung vorgeben
+- Abstimmung und Ergebnisse gelten für die Platine mit Leitung und Buchse, eingespeist wird in der Buchse
+- Gerber: Lotpaste, Bestückungsdruck und Stiftbohrungen, Lötflächen sind als solche gekennzeichnet. STEP und 3D-Ansicht zeigen die Buchse
+- Platine prüfen: Speisepunkt an bedrahteten SMA-Buchsen wird erkannt, Platinen mit vielen Bohrungen rechnen schneller
+- Entwürfe aus älteren Versionen lassen sich weiter öffnen
+
 ## 1.1.0
 
 - Neue Betriebsart „Drahtantenne“: Dipol, Faltdipol, Groundplane, Yagi (2 bis 15 Elemente), Quad, Bi-Quad mit Reflektor, Cloverleaf und Skew-Planar,

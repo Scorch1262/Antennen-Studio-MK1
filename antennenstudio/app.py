@@ -65,12 +65,15 @@ def _merkordner_setzen():
 
 def probelauf():
     """Rechnet eine winzige Antenne, damit alle Rechenfunktionen übersetzt und gemerkt sind."""
+    from dataclasses import replace
+
     import numpy as np
     from shapely.geometry import box
 
-    from .kern import drahtentwurf, entwurf, simulation, zeichnen
+    from .kern import anschluss, drahtentwurf, entwurf, simulation, zeichnen
     z = entwurf.Ziel(6e9, box(0, 0, 30, 20))
     simulation.rechne(entwurf.schlage_vor(z).modell(), 5e9, 7e9, "schnell", 3, max_wellen=1)
+    entwurf.schlage_vor(replace(z, anschluss=anschluss.Anschluss("ufl")))
     drahtentwurf.rechne(drahtentwurf.entwirf(drahtentwurf.Drahtziel(2.45e9)), "schnell", punkte=5)
     b, t = np.zeros((8, 8, 4), np.float32), np.full((8, 8), 1e9, np.float32)
     p = np.array([[[1, 1, 1], [7, 1, 1], [1, 7, 1]]], np.float32)
@@ -91,6 +94,7 @@ def _kern_im_hintergrund(fenster, app):
         pass
     fenster.bereit = False
     fenster.ansicht.bereit = False
+    fenster.karte_an.setEnabled(False)                                       # die Leitungssuche braucht den Rechenkern
     fenster._chip(fenster.chip_status, "bereitet Rechenkern vor", "ChipArbeit")
     fenster.status.setText("Erster Start: Der Rechenkern wird für diesen Prozessor vorbereitet, das dauert einmalig etwa eine halbe Minute")
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
@@ -110,6 +114,7 @@ def _kern_im_hintergrund(fenster, app):
             pass
         fenster.bereit = True
         fenster.ansicht.bereit = True
+        fenster.karte_an.setEnabled(True)
         fenster.ansicht._neu()
         fenster._chip(fenster.chip_status, "bereit", "Chip")
         fenster.status.setText("Rechenkern bereit")

@@ -119,7 +119,7 @@ jobs:
       # den Build nicht auf. Bild und Protokoll liegen danach beim Lauf als „Starttest-macOS“.
       - name: Starttest mit Fenster
         continue-on-error: true
-        timeout-minutes: 6
+        timeout-minutes: 9
         run: dist/Antennen-Studio-MK1.app/Contents/MacOS/Antennen-Studio-MK1 --starttest "$PWD/starttest"
 
       - name: Starttest hochladen

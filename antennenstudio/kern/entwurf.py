@@ -14,6 +14,7 @@ from shapely import affinity
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.ops import unary_union
 
+from .anschluss import Anschluss, Eingebaut, KeinPlatz, einbauen, einbauen_spalt, platzbedarf
 from .feld import C0
 from .material import MATERIALIEN, Material, eps_effektiv, streifen_breite
 from .modell import Lage, Modell, Speisung, Via, viele
@@ -46,6 +47,7 @@ class Ziel:
     dicke: float = 1.6
     kupfer_um: float = 35.0
     z0: float = 50.0
+    anschluss: Anschluss = Anschluss()
 
 
 @dataclass(frozen=True)
@@ -73,17 +75,38 @@ class Entwurf:
     leitung_eps: float = 1.0
     grenzen: dict = field(default_factory=dict)      # erlaubter Bereich der Regler
     antenne: MultiPolygon | None = None              # nur der strahlende Teil (Hervorhebung)
+    abgang: tuple | None = None                      # Beginn der Zuleitung: (Punkt, Richtung, Breite, Länge des schmalen Anfangs)
+    buchse: Eingebaut | None = None                  # Lötpads oder Buchse mit Leitung
+    buchse_fehlt: str = ""                           # Grund, wenn der gewünschte Anschluss keinen Platz hat
+    voll: bool = False                               # Ergebnis gehört zur Platine samt Anschluss
 
     @property
     def name(self) -> str:
         return NAMEN[self.art]
 
+    @property
+    def masse_da(self) -> bool:
+        """Hat die Bauform eine Massefläche, auf der ein Anschluss frei platziert werden kann?"""
+        return self.abgang is not None
+
     def modell(self, rechnung=True) -> Modell:
+        """rechnung=True: Antenne allein, gespeist am Fußpunkt. False: vollständige Platine für Anzeige und Export."""
         z = self.ziel
+        if self.buchse is not None and not rechnung:
+            b = self.buchse
+            lagen = [Lage("Kupfer oben", z.dicke, b.oben)] + ([Lage("Kupfer unten", 0.0, b.unten)] if not b.unten.is_empty else [])
+            return Modell(z.platte, z.dicke, z.material, z.kupfer_um, lagen, [*self.vias, *b.vias], b.speisung, name=self.name, buchse=b)
         lagen = [Lage("Kupfer oben", z.dicke, self.oben_rechnung if rechnung else self.oben)]
         if not self.unten.is_empty:
             lagen.append(Lage("Kupfer unten", 0.0, self.unten))
         return Modell(z.platte, z.dicke, z.material, z.kupfer_um, lagen, self.vias, self.speisung, name=self.name)
+
+    def modell_mit_buchse(self) -> Modell:
+        """Vollständige Platine für die Rechnung: gespeist in der Buchse, mit deren Metallkörper."""
+        z, b = self.ziel, self.buchse
+        oben, unten, speisung = b.rechnung
+        lagen = [Lage("Kupfer oben", z.dicke, oben)] + ([Lage("Kupfer unten", 0.0, unten)] if not unten.is_empty else [])
+        return Modell(z.platte, z.dicke, z.material, z.kupfer_um, lagen, [*self.vias, *b.vias], speisung, b.metall, self.name)
 
 
 class PasstNicht(Exception):
@@ -279,6 +302,7 @@ def _ifa(z: Ziel, r: Regler) -> Entwurf:
                ("Abstand Kurzschluss zur Speisung", S), ("Massefläche", (masse.bounds[2] - masse.bounds[0], masse.bounds[3] - masse.bounds[1])),
                (f"Zuleitung {z.z0:.0f} Ω, Breite", wl)]
     e.grenzen = {"koppel": (s_min / S * r.koppel, s_max / S * r.koppel)}
+    e.abgang = _abgang(a, (um(xs), y0), wl, tiefe + 0.5)
     if y0 - gy0 < 0.15 * lam:
         e.hinweise.append("Die Massefläche ist kürzer als ein Achtel der Wellenlänge. Bandbreite und Wirkungsgrad leiden darunter.")
     if art == "mifa":
@@ -299,7 +323,7 @@ def _patch(z: Ziel, r: Regler) -> Entwurf:
     L = (lam / (2 * math.sqrt(ee)) - 2 * dl) * r.laenge
     w50 = float(np.clip(streifen_breite(er, h, z.z0), 0.15, 8.0))
     steg = max(3 * h, 1.5)                                               # Masse steht über den Patch hinaus
-    zul = max(4.0, 2.5 * h)
+    zul = max(4.0, 2.5 * h, platzbedarf(z.anschluss))
     innen = z.platte.buffer(-RAND)
     best = None
     if not innen.is_empty:
@@ -316,6 +340,8 @@ def _patch(z: Ziel, r: Regler) -> Entwurf:
                     if best is None or wert > best[0] + 1e-9:
                         best = (wert, a, p, W * wf, frei)
                     break
+    if best is None and z.anschluss.art != "ohne":                           # der Anschluss braucht zu viel Platz: Patch wie ohne ihn setzen, Buchse daneben suchen
+        return _patch(replace(z, anschluss=Anschluss()), r)
     if best is None:
         raise PasstNicht("Der Patch passt nicht auf die Platte.", (0.6 * W + 2 * steg + 2 * RAND, L + steg + zul + 2 * RAND))
     _, a, (cx, cy), W, frei = best
@@ -337,6 +363,7 @@ def _patch(z: Ziel, r: Regler) -> Entwurf:
     e = _fertig(z, "patch", r, a, unary_union([strahler, leitung]), frei, [], (cx, ye), min(w50, 3.0), (cx, unten_y + min(w50, 1.5) / 2),
                 oben_rechnung=unary_union([strahler, leitung_kurz]), antenne=strahler)
     e.leitung, e.leitung_eps = y0 + tief - ye, eps_effektiv(er, w50, h)
+    e.abgang = _abgang(a, (cx, y0), w50, max(1.0, 0.8 * h))
     e.masse = [("Patch (Breite × Länge)", (W, L)), ("Kerbtiefe der Speisung", tief), ("Kerbbreite je Seite", luecke), (f"Zuleitung {z.z0:.0f} Ω, Breite", w50),
                ("Massefläche", (frei.bounds[2] - frei.bounds[0], frei.bounds[3] - frei.bounds[1]))]
     e.grenzen = {"koppel": (1 + (d_min - basis) / L, 1 + (d_max - basis) / L)}
@@ -503,7 +530,7 @@ def _fertig(z, art, r, winkel, oben, masse, vias, speise, breite, anschluss, obe
     innen = z.platte.buffer(-RAND + 0.01)
     unten = MultiPolygon()
     if masse is not None:
-        unten = _schlitzfrei(viele(dreh(masse).intersection(innen)))
+        unten = viele(_schlitzfrei(viele(dreh(masse).intersection(innen))).intersection(innen))
         if z.material.metallkern:
             unten = MultiPolygon()                                         # der Metallkern ist die Masse
     fertig = lambda g: viele(dreh(g).intersection(innen))                  # noqa: E731
@@ -520,6 +547,12 @@ def _fertig(z, art, r, winkel, oben, masse, vias, speise, breite, anschluss, obe
                    antenne=fertig(antenne) if antenne is not None else o)
 
 
+def _abgang(winkel, punkt, breite, schmal) -> tuple:
+    """Beginn der Zuleitung in Plattenkoordinaten; im gedrehten System zeigt sie nach unten."""
+    c, s = math.cos(math.radians(winkel - 90)), math.sin(math.radians(winkel - 90))
+    return (c * punkt[0] - s * punkt[1], s * punkt[0] + c * punkt[1]), (s, -c), breite, schmal
+
+
 _BAU = {"ifa": _ifa, "patch": _patch, "dipol": _dipol, "yagi": _yagi}
 
 
@@ -527,12 +560,46 @@ def schlage_vor(ziel: Ziel, regler: Regler = Regler(), art: str | None = None) -
     """Sofort-Vorschlag ohne Feldrechnung. Wirft PasstNicht, wenn die Bauform keinen Platz hat."""
     if ziel.platte is None or ziel.platte.is_empty or not ziel.platte.is_valid:
         raise PasstNicht("Der Umriss der Platte ist nicht geschlossen oder überschneidet sich.")
-    return _BAU[art or BAUFORM[ziel.wunsch]](ziel, regler)
+    e = _BAU[art or BAUFORM[ziel.wunsch]](ziel, regler)
+    e.ziel = ziel
+    if ziel.anschluss.art != "ohne":
+        _anschliessen(e)
+    return e
+
+
+def passt(ziel: Ziel, regler: Regler):
+    """Nur prüfen, ob die Antenne Platz hat (ohne den Anschluss zu platzieren). Wirft PasstNicht."""
+    _BAU[BAUFORM[ziel.wunsch]](ziel, regler)
+
+
+def _anschliessen(e: Entwurf):
+    """Ergänzt Lötpads oder Buchse. Findet sie keinen Platz, bleibt die Antenne ohne Anschluss und der Grund wird vermerkt."""
+    z = e.ziel
+    try:
+        if z.material.metallkern:
+            raise KeinPlatz("Auf Platinen mit Metallkern gibt es keine Masse unter der Leitung, an die sich eine Buchse anschließen lässt.")
+        if e.abgang is None:
+            e.buchse = einbauen_spalt(z.platte, z.dicke, e.oben, e.speisung, z.anschluss, z.z0)
+        else:
+            w50 = float(np.clip(streifen_breite(z.material.er, z.dicke, z.z0), 0.15, 6.0))
+            e.buchse = einbauen(z.platte, z.dicke, e.unten, e.antenne, e.abgang, z.anschluss, w50, C0 / z.f * 1e3, z.z0)
+    except KeinPlatz as f:
+        e.buchse_fehlt = str(f)
+        return
+    b = e.buchse
+    e.hinweise += b.hinweise
+    if z.anschluss.art == "ufl" and z.f > 6.05e9:
+        e.hinweise.append("U.FL-Buchsen sind nur bis 6 GHz angegeben.")
+    e.masse = [q for q in e.masse if not q[0].startswith("Zuleitung")]
+    if b.leitung is not None:
+        e.masse += [(f"Leitung {z.z0:.0f} Ω (Breite × Länge)", (b.breite, b.laenge))]
+    e.anschluss = b.ort
 
 
 def kleinste_frequenz(ziel: Ziel, art: str | None = None) -> float | None:
     """Tiefste Frequenz, ab der die gewünschte Bauform auf diese Platte passt."""
     a, b = max(ziel.f, F_MIN), F_MAX
+    ziel = replace(ziel, anschluss=Anschluss())
     try:
         schlage_vor(replace(ziel, f=b), art=art)
     except PasstNicht:

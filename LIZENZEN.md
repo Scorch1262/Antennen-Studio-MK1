@@ -9,5 +9,6 @@
 | PyInstaller | exe und App packen | GPL 2 mit Ausnahme für die gebauten Programme |
 
 Beide Feldrechnungen (FDTD und Momentenmethode), 3D-Zeichner, Antennenentwurf, Biegeplan und Gerber-Ausgabe sind eigener Code. NEC-2 und openEMS
-dienten nur zum Vergleich und liegen nicht bei. Die Beispielplatinen in `beispiele/` sind mit
+dienten nur zum Vergleich und liegen nicht bei. Die Footprint-Maße stammen aus dem Datenblatt der Hirose U.FL-R-SMT-1 und stimmen bei den
+SMA-Buchsen mit denen der KiCad-Bibliothek (Connector_Coaxial) überein. Die Beispielplatinen in `beispiele/` sind mit
 `tools/beispiele_erzeugen.py` selbst erzeugt.

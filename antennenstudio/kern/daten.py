@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 
 import numpy as np
 from shapely.geometry import mapping, shape
 
 from .. import APP_NAME, __version__
+from .anschluss import ARTEN, KANTEN, Anschluss
 from .entwurf import Regler, Ziel
 from .material import Material
 from .modell import ModellFehler
@@ -40,7 +42,7 @@ def speichere_projekt(pfad, ziel: Ziel, regler: Regler):
     m = ziel.material
     d = {"programm": APP_NAME, "version": __version__, "frequenz_hz": ziel.f, "wunsch": ziel.wunsch, "richtung": ziel.richtung, "buendelung": ziel.buendelung,
          "material": {"name": m.name, "er": m.er, "tand": m.tand, "metallkern": m.metallkern, "isolierung": m.isolierung}, "dicke": ziel.dicke,
-         "kupfer_um": ziel.kupfer_um, "z0": ziel.z0, "platte": mapping(ziel.platte), "regler": [regler.laenge, regler.koppel, regler.falten]}
+         "kupfer_um": ziel.kupfer_um, "z0": ziel.z0, "anschluss": asdict(ziel.anschluss), "platte": mapping(ziel.platte), "regler": [regler.laenge, regler.koppel, regler.falten]}
     with open(pfad, "w", encoding="utf-8") as f:
         json.dump(d, f, ensure_ascii=False, indent=1)
 
@@ -73,6 +75,15 @@ def lade_draht(pfad):
         raise ModellFehler(f"Die Datei ist keine gültige Entwurfsdatei ({e}).") from None
 
 
+def _anschluss(d) -> Anschluss:
+    if not d:                                                                # Entwurf aus einer Version vor 1.2
+        return Anschluss()
+    if d["art"] not in ARTEN or d["variante"] not in KANTEN:
+        raise ValueError("unbekannter Anschluss")
+    return Anschluss(d["art"], d["variante"], None if d["ort"] is None else (float(d["ort"][0]), float(d["ort"][1])),
+                     None if d["drehung"] is None else float(d["drehung"]), *(float(d[k]) for k in ("breite", "laenge", "raster", "bohrung")))
+
+
 def lade_projekt(pfad) -> tuple[Ziel, Regler]:
     try:
         with open(pfad, encoding="utf-8") as f:
@@ -83,8 +94,8 @@ def lade_projekt(pfad) -> tuple[Ziel, Regler]:
             raise ValueError("Umriss")
         z = Ziel(float(d["frequenz_hz"]), p, d["wunsch"], d["richtung"], int(d["buendelung"]),
                  Material(m["name"], float(m["er"]), float(m["tand"]), "", bool(m["metallkern"]), float(m["isolierung"]), float(d["dicke"])),
-                 float(d["dicke"]), float(d["kupfer_um"]), float(d["z0"]))
+                 float(d["dicke"]), float(d["kupfer_um"]), float(d["z0"]), _anschluss(d.get("anschluss")))
         r = d["regler"]
         return z, Regler(float(r[0]), float(r[1]), None if r[2] is None else int(r[2]))
-    except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
         raise ModellFehler(f"Die Datei ist keine gültige Entwurfsdatei ({e}).") from None

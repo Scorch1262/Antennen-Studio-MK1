@@ -28,6 +28,7 @@ class Via:
     d: float
     z0: float
     z1: float
+    stift: bool = False           # Bohrung für einen bedrahteten Anschluss, keine reine Durchkontaktierung
 
 
 @dataclass
@@ -61,6 +62,7 @@ class Modell:
     speisung: Speisung | None = None
     metall: list[Metallteil] = field(default_factory=list)
     name: str = ""
+    buchse: object | None = None  # anschluss.Eingebaut: Lötflächen, Bestückungsdruck und Körper des Anschlusses
 
     def lage(self, name) -> Lage | None:
         return next((q for q in self.lagen if q.name == name), None)
